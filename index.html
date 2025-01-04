@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dakhil's Wallet</title>
+    <!-- Include SheetJS -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.16.9/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/jqcloud/1.0.4/jqcloud.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jqcloud/1.0.4/jqcloud.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body class="gray-white-theme">
+    <!-- Top bar menu -->
+    <div class="top-bar">
+        <img src="img/logo light.png" alt="DKHL" style="width: 80px; height: 50px;">
+        <div class="site-name">
+            <h1>
+            </h1>
+
+        </div>
+        <div class="menu-options">
+            <ul>
+                <li><a class="tab-link" data-tab="home-tab">Summary</a></li>
+                <li><a class="tab-link" data-tab="data-tab">Add</a></li>
+                <li><a class="tab-link" data-tab="edit-tab">Edit</a></li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- Main body -->
+    <div class="main-body">
+        <!-- Home tab -->
+        <div id="home-tab" class="tab-content active">
+            <div class="input-row" style="grid-template-columns: 1fr 1fr 1fr 1fr 1fr 1fr;">
+                <span class="container-item">
+                    <label>Start Date:</label>
+                    <input type="date" id="startDate" name="startDate">
+                </span>
+                <span class="container-item">
+                    <label>End Date:</label>
+                    <input type="date" id="endDate" name="endDate">
+                </span>
+                <span class="container-item">
+                    <label for="summaryCategory">Category:</label>
+                    <select id="summaryCategory">
+                    </select>
+                </span>
+                <span class="container-item">
+                    <label for="summaryCard">Bank:</label>
+                    <select id="summaryCard">
+                    </select>
+                </span>
+                <span class="container-item">
+                    <label for="summaryCardHolder">Card Holder:</label>
+                    <select id="summaryCardHolder">
+                    </select>
+                </span>
+                <span>
+                    <button onclick="summary()">Filter</button>
+                </span>
+            </div>
+            <div class=" container-row" style="grid-template-columns: 1fr 1fr 1fr 1fr;">
+
+                <span class="container-item my-tile">
+                    <label>Total Exp</label>
+                    <h1 id="total-cost">100.00 $</h1>
+                    <h2 id="total-cost-sub">100.00 $</h2>
+                </span>
+                <span class="container-item my-tile"><label>Monthly Exp</label>
+                    <h1 id="monthly-cost">100.00 $</h1>
+                    <h2 id="monthly-cost-sub">100.00 $</h2>
+                </span>
+                <span class="container-item my-tile"><label>Total Pay</label>
+                    <h1 id="total-payment">100.00 $</h1>
+                    <h2 id="total-payment-sub">100.00 $</h2>
+                </span>
+                <span class="container-item my-tile"><label>Monthly Pay</label>
+                    <h1 id="monthly-payment">100.00</h1>
+                    <h2 id="monthly-payment-sub">100.00 $</h2>
+                </span>
+            </div>
+            <br>
+            <div class="container">
+                <div class="left">
+                    <span class="my-page-header">Summary Charts</span>
+                    <canvas id="monthlyExpenseChart"></canvas>
+                    <span class="horizontal-space"></span>
+                    <canvas id="monthlyExpenseByCategoryChart"></canvas>
+                    <span class="horizontal-space"></span>
+                    <div class="container-row" style="grid-template-columns: 1fr 1fr;">
+                        <span class="container-item">
+                            <canvas id="categoryPieChart"></canvas>
+                        </span>
+                        <span class="container-item">
+                            <canvas id="bankPieChart"></canvas>
+                        </span>
+                    </div>
+                    <span class="horizontal-space"></span>
+                    <span class="my-page-header">Category Charts</span>
+                    <select id="categoryDropDownForChart">
+                    </select>
+                    <div class="container-row" style="grid-template-columns: 1fr 1fr;">
+                        <span class="container-item">
+                            <canvas id="subCategoryBarChart" style="width: 300px; height: 300px;"></canvas>
+                        </span>
+                        <span class="container-item">
+                            <div id="wordCloudContainer" style="width: 300px; height: 300px;"></div>
+                        </span>
+                    </div>
+                </div>
+                <div class="right">
+                    <span class="my-page-header">Top 20 Transactions</span>
+                    <div class='scrollable-y'>
+                        <ul id="topNList" class="my-list"></ul>
+                    </div>
+                    <span class="horizontal-space"></span>
+                    <span class="my-page-header">Recurring Expenses</span>
+                    <div class='scrollable-y'>
+                        <ul id="recurringExpensesList" class="my-list"></ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <!-- Data tab -->
+        <div id="data-tab" class="tab-content">
+            <div class="input-row" style="grid-template-columns: 3fr 2fr 1.5fr 1.5fr 1fr 1fr 1fr 1fr 1fr;">
+                <span class="container-item"><label for="fileInput">File:</label>
+                    <input type="file" id="fileInput" /></span>
+                <span class="container-item">
+                    <label for="isTemplateInput">File in Template:</label>
+                    <input type="checkbox" id="isTemplateInput" name="isTemplateInput">
+                </span>
+                <span class="container-item"><label for="bankDropDown">Bank:</label>
+                    <select id="bankDropDown">
+                    </select></span>
+                <span class="container-item"><label for="userDropDown">Card Holder:</label>
+                    <select id="userDropDown">
+                    </select></span>
+                <span class="container-item">
+                    <button id="convertButton">Add</button></span>
+                <span class="container-item">
+                    <button id="downloadButton">Download</button>
+                </span>
+                <span class="container-item">
+                    <button onclick="deleteData()">Delete All</button>
+                </span>
+                <span class="container-item">
+                    <button onclick="saveJSONToLocalStorage()">Save</button>
+                </span>
+                <span class="container-item">
+                    <button onclick="refreshPage()">refresh</button>
+                </span>
+            </div>
+            <br>
+            <span class="my-page-header">Log File</span>
+            <div class="container-row scrollable-y" style="grid-template-columns: 1fr; height: 300px;">
+                <ul id="fileList" class = 'my-list'></ul>
+            </div>
+            <br>
+            <span class="horizontal-space"></span>
+            <span class="my-page-header">Transactions</span>
+            <div class="container-row" style="grid-template-columns: 1fr">
+                <div id="output" class="table-container"></div>
+            </div>
+
+        </div>
+        <!-- Update Tab -->
+        <div id="edit-tab" class="tab-content">
+            <div class="input-row" style="grid-template-columns: 2fr 2fr 1fr 2fr 1fr 1fr 2fr;">
+                <span class="container-item">
+                    <label for="updateBankDropDown">Bank:</label>
+                    <select id="updateBankDropDown">
+                    </select>
+                </span>
+                <span class="container-item">
+                    <label for="updateUserDropDown">Card Holder:</label>
+                    <select id="updateUserDropDown">
+                    </select>
+                </span>
+                <span class="container-item">
+                    <label for="updateMonth">Month:</label>
+                    <input type="month" id="updateMonth" name="updateMonth">
+                </span>
+                <span class="container-item">
+                    <label for="updateCategoryDropDown">Category:</label>
+                    <select id="updateCategoryDropDown">
+                    </select>
+                </span>
+                <span class="container-item">
+                    <label for="updateSortByDropDown">Sort by:</label>
+                    <select id="updateSortByDropDown">
+                        <option value="Date" selected>Date</option>
+                        <option value="Amount">Amount</option>
+                        <option value="Category">Category</option>
+                    </select>
+                </span>
+                <span class="container-item">
+                    <button onclick="retrieveTransactions()">Retrieve</button>
+                </span>
+                <span class="container-item">
+                    <button onclick="saveJSONToLocalStorage()">Save</button>
+                </span>
+            </div>
+            <br>
+            <div class="container-row" style="grid-template-columns: 1fr;">
+                <div id="transactionOutput" class="table-container"></div>
+            </div>
+        </div>
+
+
+    </div>
+    <script src="script.js"></script>
+</body>
+
+</html>

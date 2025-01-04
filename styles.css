@@ -1,0 +1,341 @@
+/* styles.css */
+
+/* Top bar styles */
+.top-bar {
+  background-color: #333;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 20px;
+}
+
+.site-name h1 {
+  margin: 0;
+  color: white;
+  text-decoration: none;
+}
+
+
+.menu-options ul {
+  list-style-type: none;
+  margin: 0;
+  padding: 0;
+}
+
+.menu-options ul li {
+  display: inline-block;
+  margin-right: 20px;
+}
+
+.menu-options ul li a {
+  color: white;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.menu-options ul li a:hover {
+  color: #ddd;
+
+}
+
+/* Main body styles */
+.main-body {
+  padding: 10px;
+}
+
+.tab-content {
+  margin-top: 10px;
+  display: none;
+}
+.tab-content.active {
+  display: block;
+}
+
+.gray-white-theme {
+  background-color: #f0f0f0;
+  /* Gray background */
+  color: #333;
+  /* Black text */
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.table-container {
+  margin: 20px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+th,
+td {
+  border: 1px solid #dddddd;
+  padding: 8px;
+  text-align: left;
+}
+
+th {
+  background-color: #f2f2f2;
+  /* Light gray header */
+}
+
+tr:nth-child(even) {
+  background-color: #ffffff;
+  /* White rows */
+}
+
+tr:hover {
+  background-color: #ddd;
+}
+
+.input-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 10fr;
+  gap: 10px;
+  background-color: #ddd;
+  border-radius: 5px;
+  margin:0px;
+  margin-bottom: 10px;
+  padding:5px;
+  vertical-align: bottom;
+}
+.input-row label {
+  color:#333;
+  font-size: 1em;
+}
+.input-row input {
+  background-color: #ddd;
+  border: 1px solid #fff;
+  border-radius: 5px;
+}
+.input-row span {
+  background-color: #ddd;
+  position: relative;
+  vertical-align: bottom;
+}
+.input-row button {
+  background-color: #333;
+  color: #fff;
+  border: 1px solid #fff;
+  border-radius: 5px;
+  padding: 5px;
+  cursor: pointer;
+  width: 100%;
+  margin-top: 2px;
+  position: absolute; 
+  bottom: 0;
+}
+
+
+.container {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.container-row {
+  display: grid;
+  grid-template-columns: 4fr 2fr 2fr .75fr .75fr .75fr .75fr;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.container-item {
+  flex: 1 0 calc(50% - 10px);
+  position: relative;
+  background-color: #f0f0f0;
+  vertical-align: top;
+}
+
+.container-item label {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  color: #888;
+  /* Gray color */
+}
+
+.container-item input,
+.container-item select,
+.container-item input,
+#fileinput,
+#startDate,
+#endDate {
+  width: 100%;
+  padding: 2px;
+}
+
+#startDate,
+#endDate {
+  width: 98%;
+  padding: 2px;
+}
+
+.container-item button {
+  width: 100%;
+  padding: 5px;
+  margin-top: 2px;
+}
+
+.left {
+  flex: 2;
+  /* Takes 50% of the width */
+}
+
+.right {
+  flex: 2;
+  /* Takes 50% of the width */
+}
+
+/*user list*/
+.my-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* Style for each transaction item */
+.my-list li {
+  display: grid;
+  grid-template-columns: 1fr 3fr 1fr 1fr 1fr;
+  background-color: #fff;
+  border-radius: 10px;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  padding: 5px;
+  margin-bottom: 5px;
+}
+
+.transaction-list li p {
+  margin: 2px;
+}
+.my-tile {
+  width: 95%;
+  border-radius: 10px;
+  background-color: #fff;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  padding: 10px 10px;
+  margin: 5px;
+}
+.my-tile h1{
+  text-align: right;
+  font-size: 1.5em;
+  font-weight: bold;
+  margin:0;
+}
+.my-tile h2{
+  text-align: right;
+  color: #888;
+  font-size: 1em;
+  font-weight: normal;
+  margin:0;
+}
+
+.my-page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  margin-bottom: 10px;
+  color: #a2a2a2;
+  font-size: 1.25em;
+}
+
+
+/* Additional styling for specific elements inside the transaction item */
+.my-list li .bold {
+  font-weight: bold;
+  color: #333;
+}
+
+.my-list li .gray {
+  color: #666;
+  /* Medium gray text color */
+}
+
+.my-list li .sub {
+  color: #a2a2a2;
+  font-size: 0.6em;
+  /* Medium gray text color */
+}
+
+.page-btn {
+  display: relative;
+  justify-content: center;
+  align-items: center;
+  margin: 10px 5px;
+}
+
+.popup {
+  position: fixed;
+  z-index: 1;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  top: 50%;
+  width: 450px;
+  height: 460px;
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+  border-radius: 10px;
+  padding: 20px;
+  overflow: auto;
+  background-color: #888;
+}
+.popup h2{
+  margin-top: 0;
+}
+
+
+.popup-content
+{
+  color: #fff;  
+  background-color: #888;
+}
+
+.popup-content .container-row input {
+  color: #333;
+  background-color: #ddd;
+  border: #fff;
+  border-radius: 5px;
+  padding: 2px;
+}
+.popup-content .container-row button,
+.popup-content .container-row #cancel-btn {
+  background-color: #333;
+  color: #fff;
+  border: 1px solid #fff;
+  border-radius: 5px;
+  padding: 5px;
+  cursor: pointer;
+  margin-top: 2px;
+}
+
+.scrollable-y {
+  max-height: 600px; /* Set the maximum height */
+  overflow-y: auto;  /* Enable vertical scrolling */
+  overflow-x: hidden; /* Hide horizontal scrolling if not needed */
+  padding-right: 10px; /* Add some padding to the right side of the content */
+}
+
+.scrollable-x {
+  max-width: 100%; /* Set the maximum width */
+  overflow-x: auto;  /* Enable horizontal scrolling */
+  overflow-y: hidden; /* Hide vertical scrolling if not needed */
+  padding-bottom: 10px; /* Add some padding to the bottom of the content */
+}
+
+.vertical-space {
+  display: block;
+  width: .5px;
+  height: 100px; 
+  background-color: #ccc; /* Set the color of the vertical line */
+  margin: 20px auto; /* Center the line and add some vertical spacing */
+}
+
+.horizontal-space {
+  display: block;
+  width: 50%; 
+  height: 0.5px; 
+  background-color: #ccc;
+  margin: 20px auto; 
+}
