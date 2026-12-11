@@ -6,14 +6,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#111827">
     <meta name="apple-mobile-web-app-capable" content="yes">
+    <!--
+      Privacy: the app only loads files from its own origin and may not send
+      data anywhere (connect-src 'self', no third-party scripts). Statements
+      are read in the browser and stored on this device only.
+    -->
+    <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'">
+    <meta name="referrer" content="no-referrer">
     <title>Dakhil's Wallet</title>
-    <!-- SheetJS 0.20.x (0.16.9 had known prototype-pollution / ReDoS vulnerabilities) -->
-    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/jqcloud/1.0.4/jqcloud.min.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jqcloud/1.0.4/jqcloud.min.js"></script>
+    <meta name="description" content="Private, offline expense tracker. Your statements never leave your device.">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+    <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
     <link rel="stylesheet" href="styles.css">
+    <!-- Libraries are bundled locally (no CDN): Chart.js 4.4.1, SheetJS 0.20.3 -->
+    <script src="vendor/chart.umd.min.js" defer></script>
+    <script src="vendor/xlsx.full.min.js" defer></script>
+    <script src="js/rules.js" defer></script>
+    <script src="js/formats.js" defer></script>
+    <script src="js/storage.js" defer></script>
+    <script src="js/app.js" defer></script>
+    <script src="js/settings.js" defer></script>
 </head>
 
 <body>
@@ -44,6 +58,10 @@
                 <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 16V7.8l-3.6 3.6L6 10l6-6 6 6-1.4 1.4L13 7.8V16zm-7 4v-5h2v3h12v-3h2v5z"/></svg>
                 <span class="tab-label">Import</span>
             </button>
+            <button class="tab-link" role="tab" data-tab="settings-tab">
+                <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+                <span class="tab-label">Settings</span>
+            </button>
         </nav>
         <div class="header-actions">
             <span id="saveStatus" class="save-status"></span>
@@ -52,6 +70,17 @@
     </header>
 
     <main class="main-body">
+        <div id="storageBanner" class="card storage-banner" hidden>
+            <div>
+                <strong>Your data is in <span id="storageBannerFile"></span>.</strong>
+                The browser needs your permission again to open it.
+            </div>
+            <div class="page-actions">
+                <button id="storageReconnect" class="btn btn-primary">Reconnect</button>
+                <button id="storageUseBrowser" class="btn btn-secondary">Use browser storage instead</button>
+            </div>
+        </div>
+
         <!-- ============ Dashboard ============ -->
         <section id="home-tab" class="tab-content" role="tabpanel">
             <div class="page-head">
@@ -88,7 +117,7 @@
                     <select id="summaryCategory"></select>
                 </div>
                 <div class="field">
-                    <label for="summaryCard">Bank</label>
+                    <label for="summaryCard">Card</label>
                     <select id="summaryCard"></select>
                 </div>
                 <div class="field">
@@ -329,17 +358,19 @@
                 </label>
                 <div class="import-fields">
                     <div class="field">
-                        <label for="bankDropDown">Bank</label>
-                        <select id="bankDropDown"></select>
+                        <label for="importCard">Card</label>
+                        <select id="importCard"></select>
                     </div>
                     <div class="field">
-                        <label for="userDropDown">Card holder</label>
-                        <select id="userDropDown"></select>
+                        <label for="importHolder">Card holder</label>
+                        <select id="importHolder"></select>
                     </div>
-                    <label class="checkbox">
-                        <input type="checkbox" id="isTemplateInput">
-                        File is an exported template
-                    </label>
+                    <div class="field span-all">
+                        <label for="importFormat">Statement format</label>
+                        <select id="importFormat"></select>
+                    </div>
+                    <p class="muted span-all import-note">Cards, holders and formats are managed on the
+                        <button class="link-btn" data-goto-tab="settings-tab">Settings</button> page.</p>
                     <button id="convertButton" class="btn btn-primary">Import</button>
                 </div>
             </div>
@@ -381,7 +412,7 @@
                     <input type="month" id="updateMonth">
                 </div>
                 <div class="field">
-                    <label for="updateBankDropDown">Bank</label>
+                    <label for="updateBankDropDown">Card</label>
                     <select id="updateBankDropDown"></select>
                 </div>
                 <div class="field">
@@ -425,7 +456,212 @@
                 <div id="transactionOutput" class="table-container"></div>
             </div>
         </section>
+
+        <!-- ============ Settings ============ -->
+        <section id="settings-tab" class="tab-content" role="tabpanel">
+            <div class="page-head">
+                <div>
+                    <h1>Settings</h1>
+                    <p class="muted">Where your data lives, who holds which card, and how each bank's statement is read.</p>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head">
+                    <h2>Where your data is stored</h2>
+                </div>
+                <p class="privacy-note">🔒 Your statements are read inside this browser and saved only on this device.
+                    Nothing is uploaded — the app is not allowed to make network requests.</p>
+                <p><strong>Current location:</strong> <span id="storageLocation"></span></p>
+
+                <div class="storage-options">
+                    <div class="storage-option" id="storageModeBrowser">
+                        <h3>This browser</h3>
+                        <p class="muted">Works on every device, including phones. Stays in this browser profile; clearing
+                            site data removes it, so keep backups.</p>
+                        <button id="storageUseBrowserBtn" class="btn btn-secondary btn-sm">Use this browser</button>
+                    </div>
+                    <div class="storage-option" id="storageModeFile">
+                        <h3>A file you choose</h3>
+                        <p class="muted">Keep the database as a .json file in a folder you pick (for example Documents or
+                            a synced folder). Chrome and Edge on a computer.</p>
+                        <div class="page-actions">
+                            <button id="storageCreateFile" class="btn btn-secondary btn-sm">Create database file…</button>
+                            <button id="storageOpenFile" class="btn btn-secondary btn-sm">Open database file…</button>
+                            <button id="storageReconnectBtn" class="btn btn-primary btn-sm" hidden>Reconnect</button>
+                        </div>
+                        <p id="fsUnsupported" class="muted small" hidden>This browser can't save to a chosen file. Use
+                            browser storage and download backups instead.</p>
+                    </div>
+                </div>
+
+                <div class="settings-grid">
+                    <label class="checkbox">
+                        <input type="checkbox" id="autosaveInput">
+                        Save automatically after every change
+                    </label>
+                    <div>
+                        <span id="persistStatus" class="muted"></span>
+                        <button id="persistButton" class="btn btn-ghost btn-sm" hidden>Protect from automatic cleanup</button>
+                    </div>
+                </div>
+
+                <div class="backup-row">
+                    <div>
+                        <h3>Backups</h3>
+                        <p class="muted">A backup is one .json file with all transactions and settings. Use it to move to
+                            another device or to restore.</p>
+                    </div>
+                    <div class="page-actions">
+                        <button id="backupButton" class="btn btn-secondary">Download backup</button>
+                        <label class="btn btn-secondary file-btn">
+                            Restore backup…
+                            <input type="file" id="restoreInput" accept=".json,application/json">
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="settings-columns">
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Card holders</h2>
+                    </div>
+                    <ul id="holderList" class="chip-list"></ul>
+                    <form id="holderForm" class="inline-form">
+                        <input type="text" id="newHolder" placeholder="Name" aria-label="New card holder name" maxlength="40">
+                        <button type="submit" class="btn btn-secondary">Add holder</button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Cards &amp; accounts</h2>
+                    </div>
+                    <ul id="cardList" class="setting-list"></ul>
+                    <form id="cardForm" class="inline-form card-form">
+                        <input type="text" id="newCardName" placeholder="Card name, e.g. Chase Sapphire"
+                            aria-label="New card name" maxlength="60">
+                        <select id="newCardFormat" aria-label="Statement format"></select>
+                        <select id="newCardHolder" aria-label="Usual card holder"></select>
+                        <button type="submit" class="btn btn-secondary">Add card</button>
+                    </form>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head">
+                    <h2>Statement formats</h2>
+                    <button id="newFormatButton" class="btn btn-secondary btn-sm">New format</button>
+                </div>
+                <p class="muted small">How to read each bank's CSV/Excel export. Built-in formats follow the banks' published
+                    layouts; if your bank changes its file, edit the format or create a new one from a sample file.</p>
+                <ul id="formatList" class="tx-list"></ul>
+            </div>
+
+            <p class="muted small about">Dakhil's Wallet v<span id="appVersion"></span> · works offline · no account, no
+                server, no tracking.</p>
+        </section>
     </main>
+
+    <!-- Statement format editor -->
+    <div id="formatModal" class="modal" hidden>
+        <div class="modal-backdrop" data-close-format></div>
+        <div class="modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="formatTitle">
+            <form id="formatForm" autocomplete="off">
+                <div class="modal-head">
+                    <h2 id="formatTitle">Statement format</h2>
+                    <button type="button" class="icon-btn" data-close-format aria-label="Close">✕</button>
+                </div>
+                <div class="modal-body">
+                    <datalist id="fmtColumns"></datalist>
+                    <div class="form-grid">
+                        <div class="field span-2">
+                            <label for="fmtName">Format name</label>
+                            <input type="text" id="fmtName" placeholder="e.g. Wells Fargo checking" maxlength="60">
+                        </div>
+                        <div class="field span-2 sample-box">
+                            <label for="fmtSample">Sample statement (optional)</label>
+                            <input type="file" id="fmtSample" accept=".csv,.xlsx,.xls">
+                            <span id="fmtSampleInfo" class="cell-sub wrap"></span>
+                        </div>
+                        <label class="checkbox span-2">
+                            <input type="checkbox" id="fmtHasHeader"> The file has a header row with column names
+                        </label>
+
+                        <div class="field">
+                            <label for="fmt-date">Date column *</label>
+                            <input type="text" id="fmt-date" list="fmtColumns">
+                        </div>
+                        <div class="field">
+                            <label for="fmtDateOrder">Date order</label>
+                            <select id="fmtDateOrder">
+                                <option value="auto">Automatic</option>
+                                <option value="MDY">Month / Day / Year</option>
+                                <option value="DMY">Day / Month / Year</option>
+                            </select>
+                        </div>
+                        <div class="field span-2">
+                            <label for="fmt-description">Description column *</label>
+                            <input type="text" id="fmt-description" list="fmtColumns">
+                        </div>
+                        <div class="field span-2">
+                            <label for="fmtAmountMode">Amounts are in</label>
+                            <select id="fmtAmountMode">
+                                <option value="single">One amount column</option>
+                                <option value="split">Separate debit and credit columns</option>
+                            </select>
+                        </div>
+                        <div id="fmtSingleFields" class="form-grid span-2">
+                            <div class="field">
+                                <label for="fmt-amount">Amount column *</label>
+                                <input type="text" id="fmt-amount" list="fmtColumns">
+                            </div>
+                            <div class="field">
+                                <label for="fmtSign">Purchases appear as</label>
+                                <select id="fmtSign">
+                                    <option value="positive">Positive numbers (e.g. 25.00)</option>
+                                    <option value="negative">Negative numbers (e.g. -25.00)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="fmtSplitFields" class="form-grid span-2">
+                            <div class="field">
+                                <label for="fmt-debit">Debit column (money out) *</label>
+                                <input type="text" id="fmt-debit" list="fmtColumns">
+                            </div>
+                            <div class="field">
+                                <label for="fmt-credit">Credit column (money in) *</label>
+                                <input type="text" id="fmt-credit" list="fmtColumns">
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="fmt-category">Bank category column</label>
+                            <input type="text" id="fmt-category" list="fmtColumns" placeholder="optional">
+                        </div>
+                        <div class="field">
+                            <label for="fmt-merchant">Merchant column</label>
+                            <input type="text" id="fmt-merchant" list="fmtColumns" placeholder="optional">
+                        </div>
+                        <div class="field">
+                            <label for="fmt-holder">Card holder column</label>
+                            <input type="text" id="fmt-holder" list="fmtColumns" placeholder="optional">
+                        </div>
+                        <div class="field span-2">
+                            <label for="fmtSignature">Recognize files that have these columns (comma separated)</label>
+                            <input type="text" id="fmtSignature" placeholder="Leave empty to use the columns chosen above">
+                        </div>
+                    </div>
+                    <h3 class="preview-title">Preview</h3>
+                    <div id="fmtPreview" class="table-container"></div>
+                </div>
+                <div class="modal-foot">
+                    <button type="button" class="btn btn-secondary" data-close-format>Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save format</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <!-- Edit modal -->
     <div id="editModal" class="modal" hidden>
@@ -493,7 +729,7 @@
 
     <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-    <script src="script.js"></script>
+
 </body>
 
 </html>

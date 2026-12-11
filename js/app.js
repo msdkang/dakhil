@@ -1,23 +1,24 @@
 'use strict';
 
 /* =====================================================================
- * Dakhil's Wallet
+ * Dakhil's Wallet — main app
  * Client-side expense tracker: import bank statements (CSV/XLSX),
  * auto-categorize transactions, review them on a dashboard, and edit.
- * Data lives in localStorage under STORAGE_KEY.
+ * Everything stays on the user's device (see js/storage.js).
+ *
+ * Script order: js/rules.js, js/formats.js, js/storage.js, js/app.js,
+ * js/settings.js
  * ===================================================================== */
 
-const STORAGE_KEY = 'json_database';
-const RULES_KEY = 'category_rules';
+const APP_VERSION = '1.0.0';
 const TAB_KEY = 'activeTab';
-const SETTINGS_KEY = 'wallet_settings';
 
-/* Flagging settings (editable on the Review tab). */
 const DEFAULT_SETTINGS = {
     largePurchase: 500,    // any purchase at or above this is flagged
     largePayment: 3000,    // any payment/credit at or above this is flagged
     sensitivity: 3.5,      // robust z-score cut-off for "unusual for its category"
     minOutlier: 75,        // never call something under this an outlier
+    autosave: true,        // save to the local database after every change
 };
 
 /* Reimbursement status stored on a row as row.Reimbursement */
@@ -25,166 +26,15 @@ const REIMB_PENDING = 'pending';
 const REIMB_DONE = 'reimbursed';
 const MOBILE_QUERY = window.matchMedia('(max-width: 760px)');
 
-const USERS = ['Masood', 'Hamide'];
-
-/* ---------------------------------------------------------------------
- * Categories
- * Spending categories have fixed colors (assigned in a fixed order so a
- * category keeps its color in every chart, whatever the filter).
- * ------------------------------------------------------------------- */
-const PAYMENTS = 'payments and credits';
-const EXCLUDE = 'exclude';
-const OTHER = 'other';
-
-const CATEGORY_COLORS = {
-    'groceries': '#257de0',
-    'food & drink': '#f47230',
-    'shopping': '#00b894',
-    'travel': '#f2a600',
-    'bills': '#ee7fac',
-    'health & wellness': '#008a17',
-    'pet': '#6a4ce2',
-    'other': '#9e9e9e',
-    'payments and credits': '#ec4647',
-    'exclude': '#c2c2c2',
-};
-const CATEGORY_LIST = Object.keys(CATEGORY_COLORS);
-const SPENDING_CATEGORIES = CATEGORY_LIST.filter(c => c !== PAYMENTS && c !== EXCLUDE);
-const SERIES_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
-
-/* ---------------------------------------------------------------------
- * Categorization rules
- *
- * Keywords are matched against a normalized description on WORD
- * boundaries (so "eat" no longer matches "Seattle", "fee" no longer
- * matches "coffee", "att" no longer matches "Matt"). A keyword ending
- * in "*" matches as a prefix ("restau*" matches "restaurant").
- *
- * Rules are checked in order, first match wins. `generic: true` rules
- * are weak signals: they are only used when the bank's own category
- * gives no answer.
- * ------------------------------------------------------------------- */
-const RULES = [
-    // --- payments & credits (specific phrases first) ---
-    { sub: 'card payment', category: PAYMENTS, keywords: ['payment thank you', 'autopay', 'auto pay', 'automatic payment', 'online payment', 'mobile payment', 'payment received', 'epayment', 'ach pmt', 'online pymt', 'internet payment', 'payments and credits'] },
-    { sub: 'rewards', category: PAYMENTS, keywords: ['cash back', 'cashback', 'statement credit', 'reward*', 'rebate*', 'award*'] },
-    { sub: 'fees & interest', category: PAYMENTS, keywords: ['annual fee', 'annual membership fee', 'late fee', 'foreign transaction fee', 'interest charge*', 'finance charge', 'fees & adjustments'] },
-    { sub: 'deposit', category: PAYMENTS, keywords: ['ach deposit', 'direct deposit', 'mobile deposit'] },
-
-    // --- food delivery (before "uber") ---
-    { sub: 'delivery', category: 'food & drink', keywords: ['uber eats', 'ubereats', 'doordash', 'dd doordash', 'grubhub', 'seamless', 'postmates', 'caviar'] },
-
-    // --- streaming & subscriptions (before "amazon"/"apple") ---
-    { sub: 'streaming', category: 'bills', keywords: ['netflix', 'hulu', 'hbo', 'hbo max', 'disney plus', 'disneyplus', 'spotify', 'apple.com bill', 'youtube premium', 'youtubepremium', 'google youtube', 'prime video', 'paramount', 'peacock', 'audible', 'sirius*', 'pandora'] },
-
-    // --- groceries ---
-    { sub: 'walmart', category: 'groceries', keywords: ['walmart', 'wal mart', 'wm supercenter', 'merchandise + walmard'] },
-    { sub: 'whole foods', category: 'groceries', keywords: ['whole foods', 'wholefds'] },
-    { sub: "trader joe's", category: 'groceries', keywords: ['trader joe*'] },
-    { sub: 'costco', category: 'groceries', keywords: ['costco'] },
-    { sub: 'aldi', category: 'groceries', keywords: ['aldi'] },
-    { sub: 'wegmans', category: 'groceries', keywords: ['wegmans'] },
-    { sub: 'save a lot', category: 'groceries', keywords: ['save a lot'] },
-    { sub: 'wawa', category: 'groceries', keywords: ['wawa'] },
-    { sub: 'net cost', category: 'groceries', keywords: ['net cost'] },
-    { sub: 'supermarket', category: 'groceries', keywords: ['h mart', 'hmart', 'lidl', 'kroger', 'safeway', 'shoprite', 'stop & shop', 'giant', 'acme', 'publix', 'food lion', 'sprouts', "bj's wholesale", 'bjs wholesale', "sam's club", 'sams club', 'instacart', 'patel brothers', 'h e b', 'heb', 'harris teeter', 'weis', 'fresh market', 'freshdirect'] },
-
-    // --- food & drink ---
-    { sub: 'coffee shop', category: 'food & drink', keywords: ['starbucks', 'dunkin*', "peet's", 'peets', 'tim hortons', 'cafe', 'café', 'coffee', 'espresso', 'bubble tea', 'boba', 'tea house', 'teahouse'] },
-    { sub: 'fast food', category: 'food & drink', keywords: ["mcdonald's", 'mcdonalds', 'burger king', "wendy's", 'wendys', 'chick fil a', 'chipotle', 'taco bell', 'subway', 'five guys', 'shake shack', 'popeyes', 'kfc', 'panera', "domino's", 'dominos', 'papa john*', 'pizza hut', 'wingstop', 'sweetgreen', 'cava', 'jersey mike*', 'qdoba', 'halal guys', 'panda express', 'in n out', 'arby*', 'sonic drive'] },
-    { sub: 'bar', category: 'food & drink', keywords: ['bar', 'pub', 'brewing', 'brewery', 'beer', 'wine*', 'liquor*', 'liquer', 'spirits', 'tavern', 'taproom'] },
-    { sub: 'dessert', category: 'food & drink', keywords: ['ice cream', 'bakery', 'donut*', 'doughnut*', 'dessert*', 'gelato', 'creamery', 'cold stone', 'baskin'] },
-    { sub: 'restaurants', category: 'food & drink', keywords: ['tst', 'restau*', 'pizza*', 'pizzeria', 'grill', 'kitchen', 'diner', 'bistro', 'sushi', 'ramen', 'taqueria', 'steakhouse', 'bbq', 'deli', 'eatery', 'cantina', 'trattoria', 'kebab', 'shawarma', 'burger*', 'noodle*', 'thai', 'pho', 'tacos'] },
-
-    // --- travel ---
-    { sub: 'airline', category: 'travel', keywords: ['airline*', 'airways', 'delta air*', 'united air*', 'american air*', 'jetblue', 'southwest air*', 'spirit air*', 'frontier air*', 'alaska air*', 'lufthansa', 'emirates', 'qatar air*', 'turkish air*', 'klm', 'air france', 'british airways', 'air canada'] },
-    { sub: 'hotel', category: 'travel', keywords: ['hotel*', 'inn', 'motel', 'resort', 'marriott', 'hilton', 'hyatt', 'sheraton', 'westin', 'airbnb', 'arbnb', 'vrbo', 'booking.com', 'hotels.com'] },
-    { sub: 'booking & tickets', category: 'travel', keywords: ['expedia', 'priceline', 'kayak', 'ticket*', 'ticketmaster', 'stubhub', 'eventbrite', 'seatgeek'] },
-    { sub: 'transportation', category: 'travel', keywords: ['uber', 'lyft', 'taxi', 'amtrak', 'nj transit', 'njt', 'septa', 'mta', 'path', 'greyhound', 'parking', 'parkmobile', 'park mobile', 'spothero', 'avis', 'hertz', 'enterprise rent*', 'budget rent*', 'national car', 'car rental', 'zipcar', 'citi bike', 'lime'] },
-    { sub: 'entertainment', category: 'travel', keywords: ['cinema*', 'amc', 'regal', 'theater', 'theatre', 'museum', 'bowling', 'golf', 'concert', 'zoo', 'aquarium'] },
-
-    // --- bills ---
-    { sub: 'phone & internet', category: 'bills', keywords: ['verizon', 'at&t', 'att', 't mobile', 'tmobile', 'sprint', 'cricket', 'mint mobile', 'visible', 'comcast', 'xfinity', 'spectrum', 'optimum', 'fios', 'directv', 'dish network', 'internet', 'wireless', 'cable'] },
-    { sub: 'utilities', category: 'bills', keywords: ['electric*', 'pse&g', 'pseg', 'con ed', 'coned', 'peco', 'pg&e', 'duke energy', 'national grid', 'water', 'sewer', 'trash', 'recycling', 'energy', 'utility', 'utilities'] },
-    { sub: 'gas station', category: 'bills', keywords: ['shell', 'exxon*', 'mobil', 'bp', 'chevron', 'sunoco', 'citgo', 'valero', 'speedway', 'marathon petro*', 'gulf oil', 'quickchek', 'sheetz', 'racetrac', 'circle k', 'fuel', 'gas', 'gasoline', 'gas station'] },
-    { sub: 'auto & insurance', category: 'bills', keywords: ['geico', 'progressive', 'state farm', 'allstate', 'liberty mutual', 'insurance', 'ez pass', 'ezpass', 'e zpass', 'e zpassnj', 'autozone', 'advance auto', 'pep boys', 'jiffy lube', 'valvoline', 'car wash', 'carwash', 'automotive', 'auto parts', 'car repair', 'car service', 'tire*', 'dmv', 'njmvc', 'mvc'] },
-    { sub: 'home', category: 'bills', keywords: ['home depot', "lowe's", 'lowes', 'home improvement', 'ace hardware', 'hardware', 'menards'] },
-
-    // --- health & wellness ---
-    { sub: 'pharmacy', category: 'health & wellness', keywords: ['cvs', 'walgreens', 'rite aid', 'pharmacy', 'duane reade'] },
-    { sub: 'fitness', category: 'health & wellness', keywords: ['gym', 'fitness', 'planet fitness', 'la fitness', 'equinox', 'peloton', 'yoga', 'crunch'] },
-    { sub: 'health care', category: 'health & wellness', keywords: ['medical', 'clinic', 'hospital', 'dental', 'dentist', 'doctor', 'urgent care', 'optometr*', 'labcorp', 'lab corp', 'quest diag*', 'physician*', 'pediatric*', 'dermatolog*', 'health', 'wellness'] },
-
-    // --- pet ---
-    { sub: 'pet', category: 'pet', keywords: ['petco', 'petsmart', 'chewy', 'pet', 'pets', 'vet', 'veterinar*', 'animal hosp*', 'banfield', 'dog groom*', 'grooming'] },
-
-    // --- shopping ---
-    { sub: 'amazon', category: 'shopping', keywords: ['amazon', 'amzn'] },
-    { sub: 'department & retail', category: 'shopping', keywords: ['target', 'best buy', 'homegoods', 'home goods', 'tj maxx', 'tjmaxx', 'marshalls', 'ross stores', "kohl's", 'kohls', "macy's", 'macys', 'nordstrom', 'old navy', 'gap', 'h&m', 'zara', 'uniqlo', 'ikea', 'etsy', 'ebay', 'shein', 'temu', 'apple store', 'sephora', 'ulta', 'dollar tree', 'five below', 'burlington', 'wayfair', 'bed bath'] },
-
-    // --- weak / generic signals (used only when the bank category doesn't help) ---
-    { sub: 'restaurants', category: 'food & drink', generic: true, keywords: ['food', 'food & drink', 'restaurants', 'eats'] },
-    { sub: 'supermarket', category: 'groceries', generic: true, keywords: ['supermarket*', 'grocery', 'groceries', 'market'] },
-    { sub: 'other shopping', category: 'shopping', generic: true, keywords: ['mall', 'thrift', 'store', 'shop', 'merchandise', 'outlet', 'boutique'] },
-    { sub: 'home', category: 'bills', generic: true, keywords: ['home'] },
-    { sub: 'auto & insurance', category: 'bills', generic: true, keywords: ['auto', 'car'] },
-    { sub: 'bills & utilities', category: 'bills', generic: true, keywords: ['bill', 'services', 'service', 'phone', 'cell', 'cellular'] },
-    { sub: 'health care', category: 'health & wellness', generic: true, keywords: ['care'] },
-    { sub: 'card payment', category: PAYMENTS, generic: true, keywords: ['payment', 'credit', 'deposit', 'refund'] },
+/* First-run defaults; editable on the Settings page. */
+const DEFAULT_HOLDERS = ['Masood', 'Hamide'];
+const DEFAULT_CARDS = [
+    { name: 'Chase', formatId: 'chase-card' },
+    { name: 'Bank of America', formatId: 'boa-card' },
+    { name: 'Amex', formatId: 'amex' },
+    { name: 'Discover', formatId: 'discover' },
+    { name: 'Apple Card', formatId: 'apple-card' },
 ];
-
-// Bank-provided category text -> our category (substring, checked in order).
-const BANK_CATEGORY_MAP = [
-    ['exclude', EXCLUDE],
-    ['payment', PAYMENTS], ['credit', PAYMENTS], ['rebate', PAYMENTS], ['award', PAYMENTS],
-    ['fees', PAYMENTS], ['interest', PAYMENTS], ['deposit', PAYMENTS],
-    ['grocer', 'groceries'], ['supermarket', 'groceries'], ['warehouse club', 'groceries'], ['walmard', 'groceries'],
-    ['restaurant', 'food & drink'], ['food', 'food & drink'], ['dining', 'food & drink'],
-    ['pet', 'pet'],
-    ['health', 'health & wellness'], ['medical', 'health & wellness'], ['pharmac', 'health & wellness'],
-    ['gas', 'bills'], ['fuel', 'bills'], ['automotive', 'bills'],
-    ['airline', 'travel'], ['hotel', 'travel'], ['lodging', 'travel'], ['travel', 'travel'],
-    ['entertainment', 'travel'], ['gift', 'travel'], ['transportation', 'travel'], ['car rental', 'travel'],
-    ['utilit', 'bills'], ['bill', 'bills'], ['communication', 'bills'], ['cable', 'bills'], ['home', 'bills'],
-    ['personal', 'bills'], ['service', 'bills'], ['education', 'bills'], ['insurance', 'bills'], ['government', 'bills'],
-    ['merchandise', 'shopping'], ['shopping', 'shopping'], ['department', 'shopping'], ['retail', 'shopping'], ['clothing', 'shopping'],
-    ['other', OTHER],
-];
-
-/* ---------------------------------------------------------------------
- * Bank statement templates
- * ------------------------------------------------------------------- */
-const TEMPLATE_COLUMNS = ['id', 'Post Date', 'Month', 'Description', 'Category', 'Merchant', 'Card', 'Card Holder', 'Amount', 'filename'];
-const TEMPLATES = {
-    'template': { mapper: {}, columns: TEMPLATE_COLUMNS, costSign: 1 },
-    'Chase': {
-        mapper: { 'Post Date': 'Post Date', 'Description': 'Description', 'Category': 'Category', 'Amount': 'Amount' },
-        columns: ['Transaction Date', 'Post Date', 'Description', 'Category', 'Type', 'Amount'],
-        costSign: -1,
-    },
-    'Bank of America': {
-        mapper: { 'Posted Date': 'Post Date', 'Payee': 'Description', 'Amount': 'Amount' },
-        columns: ['Posted Date', 'Reference Number', 'Payee', 'Address', 'Amount'],
-        costSign: -1,
-    },
-    'Amex': {
-        mapper: { 'Date': 'Post Date', 'Description': 'Description', 'Category': 'Category', 'Amount': 'Amount' },
-        columns: ['Date', 'Description', 'Card Member', 'Account #', 'Amount'],
-        costSign: 1,
-    },
-    'Discover': {
-        mapper: { 'Post Date': 'Post Date', 'Description': 'Description', 'Category': 'Category', 'Amount': 'Amount' },
-        columns: ['Trans. Date', 'Post Date', 'Description', 'Amount', 'Category'],
-        costSign: 1,
-    },
-    'Apple Card': {
-        mapper: { 'Transaction Date': 'Post Date', 'Description': 'Description', 'Merchant': 'Merchant', 'Category': 'Category', 'Amount (USD)': 'Amount' },
-        columns: ['Transaction Date', 'Clearing Date', 'Description', 'Merchant', 'Category', 'Type', 'Amount (USD)', 'Purchased By'],
-        costSign: 1,
-    },
-};
-const BANKS = Object.keys(TEMPLATES).filter(k => k !== 'template');
-const BANK_COLORS = Object.fromEntries(BANKS.map((b, i) => [b, SERIES_COLORS[i % SERIES_COLORS.length]]));
 
 /* ---------------------------------------------------------------------
  * State
@@ -192,11 +42,33 @@ const BANK_COLORS = Object.fromEntries(BANKS.map((b, i) => [b, SERIES_COLORS[i %
 let jsonAllData = [];   // every transaction
 let jsonData = [];      // transactions matching the dashboard filters
 let learnedRules = {};  // merchant (lowercase) -> category, learned from edits
+let holders = [...DEFAULT_HOLDERS];
+let cards = [];         // { id, name, formatId, holder }
+let formats = [];       // statement formats (js/formats.js)
 let isDirty = false;
 let settings = { ...DEFAULT_SETTINGS };
 let flagReasons = new WeakMap(); // row -> reason text (recomputed by computeFlags)
 const charts = {};
 
+const newId = prefix => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+/** Card names: configured cards first, then any other names found in the data. */
+function cardNames() {
+    const names = cards.map(c => c.name);
+    jsonAllData.forEach(r => { if (r.Card && !names.includes(r.Card)) names.push(r.Card); });
+    return names;
+}
+
+function holderNames() {
+    const names = [...holders];
+    jsonAllData.forEach(r => { if (r['Card Holder'] && !names.includes(r['Card Holder'])) names.push(r['Card Holder']); });
+    return names;
+}
+
+function cardColor(name) {
+    const i = cardNames().indexOf(name);
+    return i === -1 ? CATEGORY_COLORS.other : SERIES_COLORS[i % SERIES_COLORS.length];
+}
 /* =====================================================================
  * Utilities
  * ===================================================================== */
@@ -223,8 +95,11 @@ function toISODate(date) {
     return `${y}-${m}-${d}`;
 }
 
-/** Parse an Excel serial number, Date, ISO or US (M/D/Y) date string as a local date. */
-function parseDate(value) {
+/**
+ * Parse an Excel serial number, Date, ISO or slash date string as a local date.
+ * order: 'auto' (M/D/Y unless the first part is > 12), 'MDY' or 'DMY'.
+ */
+function parseDate(value, order = 'auto') {
     if (value instanceof Date) return isNaN(value) ? null : new Date(value.getFullYear(), value.getMonth(), value.getDate());
     if (typeof value === 'number' && Number.isFinite(value)) {
         // Excel serial: 25569 = 1970-01-01. Read the UTC parts to avoid a timezone shift.
@@ -235,11 +110,14 @@ function parseDate(value) {
     if (!s) return null;
     let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
     if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
-    m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+    m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
     if (m) {
         let year = +m[3];
         if (year < 100) year += 2000;
-        return new Date(year, +m[1] - 1, +m[2]);
+        const dayFirst = order === 'DMY' || (order === 'auto' && +m[1] > 12);
+        const month = dayFirst ? +m[2] : +m[1];
+        const day = dayFirst ? +m[1] : +m[2];
+        return new Date(year, month - 1, day);
     }
     const d = new Date(s);
     return isNaN(d) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -252,7 +130,17 @@ function parseAmount(value) {
     if (!s) return NaN;
     let negative = false;
     if (/^\(.*\)$/.test(s)) { negative = true; s = s.slice(1, -1); }
-    s = s.replace(/[$,\s]/g, '');
+    s = s.replace(/[^\d,.\-+]/g, ''); // drop currency symbols and spaces
+    // Decimal separator: whichever of , or . comes last, when followed by 1–2 digits
+    // ("1,234.56" -> 1234.56, "1.234,56" / "23,40" -> European style).
+    const lastComma = s.lastIndexOf(',');
+    const lastDot = s.lastIndexOf('.');
+    if (lastComma > lastDot && /,\d{1,2}$/.test(s)) {
+        s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+        s = s.replace(/,/g, '');
+    }
+    if (!/^[-+]?\d*\.?\d+$/.test(s)) return NaN;
     const n = parseFloat(s);
     if (!Number.isFinite(n)) return NaN;
     return negative ? -n : n;
@@ -377,13 +265,6 @@ function computeFlags() {
     });
 }
 
-function loadSettings() {
-    try {
-        return { ...DEFAULT_SETTINGS, ...(JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}) };
-    } catch {
-        return { ...DEFAULT_SETTINGS };
-    }
-}
 
 function hexToRgba(hex, alpha) {
     const n = parseInt(hex.slice(1), 16);
@@ -513,19 +394,8 @@ function applyCategorization(row) {
 }
 
 /* =====================================================================
- * Persistence
+ * Persistence (see js/storage.js for where the data lives)
  * ===================================================================== */
-function loadJSONFromLocalStorage() {
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        const data = raw ? JSON.parse(raw) : [];
-        return Array.isArray(data) ? data.map(normalizeStoredRow).filter(Boolean) : [];
-    } catch (err) {
-        console.error(err);
-        toast('Saved data could not be read.', 'error');
-        return [];
-    }
-}
 
 /** Make rows saved by older versions consistent (numeric amounts, dates). */
 function normalizeStoredRow(row) {
@@ -544,31 +414,69 @@ function normalizeStoredRow(row) {
     };
 }
 
-function loadLearnedRules() {
-    try {
-        return JSON.parse(localStorage.getItem(RULES_KEY)) || {};
-    } catch {
-        return {};
-    }
+function serializeDatabase() {
+    return {
+        app: 'dakhil-wallet',
+        schema: 1,
+        version: APP_VERSION,
+        savedAt: new Date().toISOString(),
+        transactions: jsonAllData,
+        rules: learnedRules,
+        settings,
+        holders,
+        cards,
+        formats,
+    };
 }
 
-function saveJSONToLocalStorage() {
+/** Load a database object (from local storage, a database file or a backup) into memory. */
+function applyDatabase(data) {
+    data = data || {};
+    jsonAllData = (Array.isArray(data.transactions) ? data.transactions : []).map(normalizeStoredRow).filter(Boolean);
+    learnedRules = data.rules && typeof data.rules === 'object' ? data.rules : {};
+    settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+    holders = Array.isArray(data.holders) && data.holders.length ? data.holders.map(String) : [...DEFAULT_HOLDERS];
+    formats = mergeFormats(data.formats);
+    cards = Array.isArray(data.cards) && data.cards.length
+        ? data.cards.filter(c => c && c.name).map(c => ({ id: c.id || newId('card'), name: String(c.name), formatId: c.formatId || '', holder: c.holder || '' }))
+        : DEFAULT_CARDS.map(c => ({ id: newId('card'), holder: holders[0] || '', ...c }));
+    // Cards used by transactions but not configured yet (e.g. data from an older version).
+    jsonAllData.forEach(r => {
+        if (r.Card && !cards.some(c => c.name === r.Card)) cards.push({ id: newId('card'), name: r.Card, formatId: '', holder: '' });
+    });
+}
+
+let saveTimer = null;
+
+function storageLabel() {
+    return LocalDB.meta.mode === 'file' ? LocalDB.meta.fileName : 'this browser';
+}
+
+async function saveDatabase({ interactive = false, quiet = false } = {}) {
+    clearTimeout(saveTimer);
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(jsonAllData));
-        localStorage.setItem(RULES_KEY, JSON.stringify(learnedRules));
+        await LocalDB.save(serializeDatabase(), { interactive });
         setDirty(false);
-        toast(`Saved ${jsonAllData.length.toLocaleString()} transactions.`, 'success');
+        if (!quiet) toast(`Saved ${jsonAllData.length.toLocaleString()} transactions to ${storageLabel()}.`, 'success');
     } catch (err) {
         console.error(err);
-        toast('Save failed: browser storage is full or unavailable.', 'error');
+        setDirty(true, { schedule: false });
+        toast(`Save failed: ${err.message || err}`, 'error');
     }
+    renderStorageBanner();
 }
 
-function setDirty(dirty) {
+/** Mark unsaved changes; with autosave on, save shortly after the last change. */
+function setDirty(dirty, { schedule = true } = {}) {
     isDirty = dirty;
     const status = $id('saveStatus');
-    status.textContent = dirty ? 'Unsaved changes' : 'All changes saved';
-    status.classList.toggle('dirty', dirty);
+    const autosaving = dirty && schedule && settings.autosave && !LocalDB.needsReconnect;
+    status.textContent = !dirty ? `Saved · ${storageLabel()}` : autosaving ? 'Saving…' : 'Unsaved changes';
+    status.classList.toggle('dirty', dirty && !autosaving);
+    if (autosaving) {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => saveDatabase({ quiet: true }), 800);
+    }
 }
 
 window.addEventListener('beforeunload', e => {
@@ -577,6 +485,47 @@ window.addEventListener('beforeunload', e => {
         e.returnValue = '';
     }
 });
+
+async function loadDatabase() {
+    let data = null;
+    try {
+        data = await LocalDB.load();
+    } catch (err) {
+        console.error(err);
+        toast(`Could not read your data: ${err.message || err}`, 'error');
+    }
+    applyDatabase(data);
+    if (data && data.migratedFromLocalStorage) {
+        await saveDatabase({ quiet: true });
+        toast('Moved your saved data into the new local database.', 'success');
+    }
+}
+
+function renderStorageBanner() {
+    $id('storageBanner').hidden = !LocalDB.needsReconnect;
+    $id('storageBannerFile').textContent = LocalDB.meta.fileName || 'your database file';
+}
+
+async function reconnectStorage() {
+    try {
+        applyDatabase(await LocalDB.reconnect());
+        renderEverything();
+        setDirty(false);
+        toast(`Connected to ${storageLabel()}.`, 'success');
+    } catch (err) {
+        toast(err.message || String(err), 'error');
+    }
+    renderStorageBanner();
+}
+
+/** Re-render every view after the data or configuration changed. */
+function renderEverything() {
+    refreshLists();
+    summary();
+    renderImportTable();
+    retrieveTransactions();
+    renderSettings();
+}
 
 /* =====================================================================
  * Import
@@ -591,31 +540,29 @@ function readFile(file) {
 }
 
 function parseExcel(bytes) {
-    const workbook = XLSX.read(bytes, { type: 'array' });
+    // raw: keep CSV cells as text so dates/amounts are parsed by our own
+    // locale-aware code (SheetJS would read "23,40" as 2340). Excel cells keep their types.
+    const workbook = XLSX.read(bytes, { type: 'array', raw: true });
     const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-    const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+    const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', raw: true });
     return rows.filter(row => row.some(cell => String(cell).trim() !== ''));
 }
 
-/** Detect the bank from the header row. Returns the template key or null. */
-function findBank(columns) {
-    const header = columns.map(c => String(c).trim());
-    // Prefer the template with the most matching columns.
-    let best = null, bestSize = 0;
-    Object.keys(TEMPLATES).forEach(key => {
-        const cols = TEMPLATES[key].columns;
-        if (cols.every(col => header.includes(col)) && cols.length > bestSize) {
-            best = key;
-            bestSize = cols.length;
-        }
-    });
-    return best;
+function formatById(id) {
+    return formats.find(f => f.id === id);
 }
 
-function setTemplateMode(isTemplate) {
-    $id('isTemplateInput').checked = isTemplate;
-    $id('bankDropDown').disabled = isTemplate;
-    $id('userDropDown').disabled = isTemplate;
+function syncImportFields() {
+    const isTemplate = $id('importFormat').value === TEMPLATE_FORMAT_ID;
+    $id('importCard').disabled = isTemplate;
+    $id('importHolder').disabled = isTemplate;
+}
+
+function onImportCardChange() {
+    const card = cards.find(c => c.name === $id('importCard').value);
+    if (card && card.formatId && formatById(card.formatId)) $id('importFormat').value = card.formatId;
+    if (card && card.holder) $id('importHolder').value = card.holder;
+    syncImportFields();
 }
 
 async function preLoad() {
@@ -625,30 +572,38 @@ async function preLoad() {
     if (!file) return;
     try {
         const rows = parseExcel(await readFile(file));
-        const bank = rows.length ? findBank(rows[0]) : null;
-        if (bank === 'template') {
-            setTemplateMode(true);
-            $id('detectedBank').textContent = 'Detected: exported template';
-        } else {
-            setTemplateMode(false);
-            if (bank) {
-                $id('bankDropDown').value = bank;
-                $id('detectedBank').textContent = `Detected: ${bank}`;
-            } else {
-                $id('detectedBank').textContent = 'Format not recognized — pick the bank manually';
-            }
+        const found = detectFormat(rows, formats);
+        if (!found) {
+            $id('detectedBank').textContent = 'Format not recognized — pick the card and format, or add a format in Settings.';
+            return;
         }
+        $id('importFormat').value = found.formatId;
+        if (found.formatId === TEMPLATE_FORMAT_ID) {
+            $id('detectedBank').textContent = 'Detected: Dakhil export / backup CSV';
+        } else {
+            const format = formatById(found.formatId);
+            const card = cards.find(c => c.formatId === found.formatId);
+            if (card) {
+                $id('importCard').value = card.name;
+                if (card.holder) $id('importHolder').value = card.holder;
+            }
+            $id('detectedBank').textContent = `Detected: ${format.name}` +
+                (card ? ` → ${card.name}` : ' — no card uses this format yet, pick one (or add it in Settings)');
+        }
+        syncImportFields();
     } catch (err) {
         console.error(err);
         toast('Could not read that file.', 'error');
     }
 }
 
+/** Read the app's own CSV export (columns matched by name). */
 function convertTemplate(rows, fileName) {
-    const header = rows[0].map(c => String(c).trim());
+    const headerIndex = Math.max(0, findHeaderRow(rows, TEMPLATE_COLUMNS, 5));
+    const header = headerCells(rows[headerIndex]);
     const out = [];
     let skipped = 0;
-    rows.slice(1).forEach((cells, i) => {
+    rows.slice(headerIndex + 1).forEach((cells, i) => {
         const obj = {};
         header.forEach((h, idx) => { if (h) obj[h] = cells[idx]; });
         const date = parseDate(obj['Post Date']);
@@ -677,45 +632,6 @@ function convertTemplate(rows, fileName) {
             row['Bank Category'] = row['Bank Category'] || row.Category;
             applyCategorization(row);
         }
-        out.push(row);
-    });
-    return { rows: out, skipped };
-}
-
-function convertBankRows(rows, bank, cardHolder, fileName) {
-    const template = TEMPLATES[bank];
-    const header = rows[0].map(c => String(c).trim());
-    const hasField = field => Object.entries(template.mapper).some(([src, dst]) => dst === field && header.includes(src));
-    if (!hasField('Post Date') || !hasField('Amount')) {
-        throw new Error(`This file doesn't look like a ${bank} statement (missing date or amount column).`);
-    }
-    const out = [];
-    let skipped = 0;
-    rows.slice(1).forEach((cells, i) => {
-        const raw = {};
-        header.forEach((h, idx) => {
-            if (h in template.mapper) raw[template.mapper[h]] = cells[idx];
-        });
-        const date = parseDate(raw['Post Date']);
-        const amount = parseAmount(raw.Amount);
-        if (!date || !Number.isFinite(amount)) { skipped++; return; }
-        const iso = toISODate(date);
-        const description = String(raw.Description ?? '').trim();
-        const row = {
-            id: i + 1,
-            'Post Date': iso,
-            'Month': monthStart(iso),
-            'Description': description,
-            'Category': '',
-            'Merchant': findMerchant(description, raw.Merchant),
-            'Card': bank,
-            'Card Holder': cardHolder,
-            'Amount': Math.round(template.costSign * amount * 100) / 100,
-            'filename': fileName,
-            'Sub Category': '',
-            'Bank Category': String(raw.Category ?? '').trim(),
-        };
-        applyCategorization(row);
         out.push(row);
     });
     return { rows: out, skipped };
@@ -760,14 +676,29 @@ async function load() {
     try {
         const rows = parseExcel(await readFile(file));
         if (rows.length < 2) throw new Error('The file has no transactions.');
-        const isTemplate = $id('isTemplateInput').checked;
-        const result = isTemplate
-            ? convertTemplate(rows, file.name)
-            : convertBankRows(rows, $id('bankDropDown').value, $id('userDropDown').value, file.name);
+        const formatId = $id('importFormat').value;
+        let result;
+        if (formatId === TEMPLATE_FORMAT_ID) {
+            result = convertTemplate(rows, file.name);
+        } else {
+            const format = formatById(formatId);
+            if (!format) throw new Error('Choose a statement format.');
+            const card = $id('importCard').value;
+            if (!card) throw new Error('Add a card on the Settings page first.');
+            result = convertWithFormat(rows, format, {
+                card,
+                holder: $id('importHolder').value,
+                holders: holderNames(),
+                fileName: file.name,
+            });
+            // Remember which format this card uses.
+            const cardObj = cards.find(c => c.name === card);
+            if (cardObj && !cardObj.formatId) cardObj.formatId = formatId;
+        }
+        if (!result.rows.length) throw new Error(`No transactions found (${result.skipped} rows had no valid date/amount). Is the statement format right?`);
         const { added, duplicates, replaced } = mergeRows(result.rows, file.name);
         setDirty(true);
-        summary();
-        renderImportTable();
+        renderEverything();
         let msg = `Imported ${added} transactions from ${file.name}.`;
         if (duplicates) msg += ` Skipped ${duplicates} duplicates.`;
         if (replaced) msg += ` Replaced ${replaced} rows from the earlier import of this file.`;
@@ -798,7 +729,7 @@ function recategorizeAll() {
 
 function deleteData() {
     if (!jsonAllData.length) return;
-    if (!confirm(`Remove all ${jsonAllData.length} transactions? This takes effect when you click Save.`)) return;
+    if (!confirm(`Remove all ${jsonAllData.length} transactions? This cannot be undone unless you have a backup.`)) return;
     jsonAllData = [];
     setDirty(true);
     summary();
@@ -823,14 +754,7 @@ function saveJsonAsCSV(rows, filename = 'transactions.csv') {
     }
     const lines = [EXPORT_COLUMNS.join(',')];
     rows.forEach(row => lines.push(EXPORT_COLUMNS.map(c => csvCell(row[c])).join(',')));
-    const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    downloadText(lines.join('\r\n'), filename, 'text/csv;charset=utf-8');
 }
 
 /* =====================================================================
@@ -1118,7 +1042,7 @@ function summaryCharts() {
         });
     };
     doughnut('catPie', 'categoryPieChart', sumBy(spending, r => r.Category), k => CATEGORY_COLORS[k] || CATEGORY_COLORS.other);
-    doughnut('bankPie', 'bankPieChart', sumBy(spending, r => r.Card), k => BANK_COLORS[k] || CATEGORY_COLORS.other);
+    doughnut('bankPie', 'bankPieChart', sumBy(spending, r => r.Card), cardColor);
 }
 
 function summaryCategory(rows) {
@@ -1158,7 +1082,6 @@ function summaryCategory(rows) {
 
     // Word cloud of top merchants in this category
     const container = $id('wordCloudContainer');
-    $(container).empty().removeClass('jqcloud');
     const merchants = [...sumBy(expenses.filter(r => r.Merchant), r => r.Merchant).entries()]
         .filter(([, v]) => v > 0)
         .sort((a, b) => b[1] - a[1])
@@ -1167,15 +1090,16 @@ function summaryCategory(rows) {
         container.innerHTML = '<div class="empty-state">No merchants in this category for the selected range.</div>';
         return;
     }
-    $(container).jQCloud(merchants.map(([text, weight]) => ({
-        text,
-        weight,
-        html: { title: `${text}: ${money(weight)}` },
-    })), {
-        autoResize: true,
-        colors: ['#191919', hexToRgba(color, 1), hexToRgba(color, 0.95), hexToRgba(color, 0.9), hexToRgba(color, 0.85),
-            '#555555', '#666666', '#777777', '#888888', '#999999'],
-    });
+    // Simple tag cloud: size by square root of spend, top 5 in the category color.
+    const max = Math.sqrt(merchants[0][1]);
+    const min = Math.sqrt(merchants[merchants.length - 1][1]);
+    const sizeOf = v => (max === min ? 22 : 12 + ((Math.sqrt(v) - min) / (max - min)) * 22);
+    const rank = new Map(merchants.map(([name], i) => [name, i]));
+    container.innerHTML = [...merchants]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([name, v]) => `<span class="cloud-word" style="font-size:${sizeOf(v).toFixed(1)}px;color:${rank.get(name) < 5 ? color : '#666666'}"
+            title="${escapeHtml(name)}: ${escapeHtml(money(v))}">${escapeHtml(name)}</span>`)
+        .join(' ');
 }
 
 function transactionListHtml(rows, rightSub) {
@@ -1509,7 +1433,7 @@ function updateSetting(key, value) {
     const n = parseFloat(value);
     if (!Number.isFinite(n) || n < 0) return;
     settings[key] = n;
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    setDirty(true);
     summary();
     retrieveTransactions();
 }
@@ -1624,13 +1548,34 @@ function submitEdit(e) {
     toast(applied ? `Saved. Also updated ${applied} other ${newMerchant} transactions; future imports will follow this rule.` : 'Transaction updated.', 'success');
 }
 
+
 /* =====================================================================
  * Setup
  * ===================================================================== */
-function fillSelect(id, values, { all = false } = {}) {
+function fillSelect(id, values, { all = false, labels = null } = {}) {
     const select = $id(id);
+    const previous = select.value;
     select.innerHTML = (all ? '<option value="all">All</option>' : '')
-        + values.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
+        + values.map((v, i) => `<option value="${escapeHtml(v)}">${escapeHtml(labels ? labels[i] : v)}</option>`).join('');
+    if ([...select.options].some(o => o.value === previous)) select.value = previous;
+}
+
+/** Fill every card / holder / format dropdown from the current configuration. */
+function refreshLists() {
+    const cardList = cardNames();
+    const holderList = holderNames();
+    fillSelect('summaryCard', cardList, { all: true });
+    fillSelect('updateBankDropDown', cardList, { all: true });
+    fillSelect('importCard', cards.map(c => c.name));
+    fillSelect('summaryCardHolder', holderList, { all: true });
+    fillSelect('updateUserDropDown', holderList, { all: true });
+    fillSelect('importHolder', holders);
+    fillSelect('editHolder', holderList);
+    fillSelect('importFormat', [...formats.map(f => f.id), TEMPLATE_FORMAT_ID],
+        { labels: [...formats.map(f => f.name), 'Dakhil export / backup CSV'] });
+    $id('setLargePurchase').value = settings.largePurchase;
+    $id('setLargePayment').value = settings.largePayment;
+    $id('setSensitivity').value = String(settings.sensitivity);
 }
 
 function setDateRange(preset) {
@@ -1660,76 +1605,78 @@ function activateTab(tabId) {
         l.classList.toggle('active', active);
         l.setAttribute('aria-selected', active);
     });
-    localStorage.setItem(TAB_KEY, tabId);
+    localStorage.setItem(TAB_KEY, tabId); // UI preference only, no financial data
     if (tabId === 'home-tab') Object.values(charts).forEach(c => c && c.resize());
 }
 
-function init() {
-    settings = loadSettings();
+function registerServiceWorker() {
+    if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Offline mode unavailable:', err));
+}
+
+async function init() {
     Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
     Chart.defaults.color = '#666666';
     Chart.defaults.borderColor = '#e7e7e7';
 
-    // Dropdowns
+    // Static dropdowns
     fillSelect('summaryCategory', CATEGORY_LIST, { all: true });
     fillSelect('updateCategoryDropDown', CATEGORY_LIST, { all: true });
     fillSelect('categoryDropDownForChart', SPENDING_CATEGORIES);
     fillSelect('editCategory', CATEGORY_LIST);
-    fillSelect('summaryCard', BANKS, { all: true });
-    fillSelect('updateBankDropDown', BANKS, { all: true });
-    fillSelect('bankDropDown', BANKS);
-    fillSelect('summaryCardHolder', USERS, { all: true });
-    fillSelect('updateUserDropDown', USERS, { all: true });
-    fillSelect('userDropDown', USERS);
-    fillSelect('editHolder', USERS);
 
     // Defaults
     const today = new Date();
     $id('updateMonth').value = toISODate(today).slice(0, 7);
     setDateRange('6m');
 
-    // Events
+    // Navigation
     document.querySelectorAll('.tab-link').forEach(link =>
         link.addEventListener('click', () => activateTab(link.dataset.tab)));
     document.querySelectorAll('[data-goto-tab]').forEach(link =>
         link.addEventListener('click', () => activateTab(link.dataset.gotoTab)));
+
+    // Dashboard
     $id('rangePreset').addEventListener('change', e => { setDateRange(e.target.value); summary(); });
     ['startDate', 'endDate'].forEach(id => $id(id).addEventListener('change', () => { $id('rangePreset').value = 'custom'; }));
     $id('filterButton').addEventListener('click', summary);
     ['summaryCategory', 'summaryCard', 'summaryCardHolder'].forEach(id => $id(id).addEventListener('change', summary));
     $id('categoryDropDownForChart').addEventListener('change', () => summaryCategory(jsonData));
+    $id('flaggedTile').addEventListener('click', () => activateTab('review-tab'));
+    $id('reimbTile').addEventListener('click', () => activateTab('review-tab'));
 
+    // Import
     $id('fileInput').addEventListener('change', preLoad);
-    $id('isTemplateInput').addEventListener('change', e => setTemplateMode(e.target.checked));
+    $id('importCard').addEventListener('change', onImportCardChange);
+    $id('importFormat').addEventListener('change', syncImportFields);
     $id('convertButton').addEventListener('click', load);
     $id('downloadButton').addEventListener('click', () => saveJsonAsCSV(jsonAllData));
     $id('recategorizeButton').addEventListener('click', recategorizeAll);
     $id('deleteButton').addEventListener('click', deleteData);
-    $id('saveButton').addEventListener('click', saveJSONToLocalStorage);
 
+    // Saving & storage
+    $id('saveButton').addEventListener('click', () => saveDatabase({ interactive: true }));
+    $id('storageReconnect').addEventListener('click', reconnectStorage);
+    $id('storageUseBrowser').addEventListener('click', () => switchToBrowserStorage());
+
+    // Transactions
     $id('retrieveButton').addEventListener('click', retrieveTransactions);
-    ['updateBankDropDown', 'updateUserDropDown', 'updateMonth', 'updateCategoryDropDown', 'updateSortByDropDown']
+    ['updateBankDropDown', 'updateUserDropDown', 'updateMonth', 'updateCategoryDropDown', 'updateSortByDropDown', 'updateStatus']
         .forEach(id => $id(id).addEventListener('change', retrieveTransactions));
     $id('updateSearch').addEventListener('input', retrieveTransactions);
-    $id('updateStatus').addEventListener('change', retrieveTransactions);
     ['transactionOutput', 'reviewList', 'reimbList'].forEach(id => $id(id).addEventListener('click', e => {
         const edit = e.target.closest('.edit-btn');
         if (edit) openEditPopup(parseInt(edit.dataset.index, 10));
         const reimb = e.target.closest('[data-reimb]');
         if (reimb) onReviewAction(parseInt(reimb.dataset.reimb, 10), reimb.dataset.to);
     }));
+
+    // Review
     $id('reviewList').addEventListener('change', e => {
         const sel = e.target.closest('.action-select');
         if (sel) onReviewAction(parseInt(sel.dataset.actionIndex, 10), sel.value);
     });
     $id('reviewAllButton').addEventListener('click', markAllReviewed);
-    $id('flaggedTile').addEventListener('click', () => activateTab('review-tab'));
-    $id('reimbTile').addEventListener('click', () => activateTab('review-tab'));
-
-    // Flag settings
-    $id('setLargePurchase').value = settings.largePurchase;
-    $id('setLargePayment').value = settings.largePayment;
-    $id('setSensitivity').value = String(settings.sensitivity);
     $id('setLargePurchase').addEventListener('change', e => updateSetting('largePurchase', e.target.value));
     $id('setLargePayment').addEventListener('change', e => updateSetting('largePayment', e.target.value));
     $id('setSensitivity').addEventListener('change', e => updateSetting('sensitivity', e.target.value));
@@ -1742,20 +1689,26 @@ function init() {
     }));
     MOBILE_QUERY.addEventListener('change', () => summary());
 
+    // Edit dialog
     $id('editForm').addEventListener('submit', submitEdit);
     document.querySelectorAll('[data-close-modal]').forEach(el => el.addEventListener('click', closeEditPopup));
     document.addEventListener('keydown', e => {
-        if (e.key === 'Escape' && !$id('editModal').hidden) closeEditPopup();
+        if (e.key !== 'Escape') return;
+        if (!$id('editModal').hidden) closeEditPopup();
+        if (!$id('formatModal').hidden) closeFormatEditor();
     });
 
+    initSettings(); // js/settings.js
+
     // Data
-    learnedRules = loadLearnedRules();
-    jsonAllData = loadJSONFromLocalStorage();
+    await loadDatabase();
+    refreshLists();
+    onImportCardChange();
     setDirty(false);
     activateTab(localStorage.getItem(TAB_KEY) || 'home-tab');
-    summary();
-    renderImportTable();
-    retrieveTransactions();
+    renderEverything();
+    renderStorageBanner();
+    registerServiceWorker();
 }
 
 document.addEventListener('DOMContentLoaded', init);
