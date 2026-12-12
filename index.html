@@ -198,6 +198,28 @@
                     </div>
                     <div class="card">
                         <div class="card-head">
+                            <div>
+                                <h2>Monthly coverage</h2>
+                                <span class="muted">purchases per month · gaps show missing statements</span>
+                            </div>
+                            <div class="segmented" role="group" aria-label="Group coverage by">
+                                <button type="button" class="active" data-coverage="Card">By card</button>
+                                <button type="button" data-coverage="Card Holder">By holder</button>
+                            </div>
+                        </div>
+                        <div id="coverageSummary" class="coverage-summary"></div>
+                        <div class="coverage-scroll">
+                            <div id="coverageGrid" class="coverage-grid" role="table" aria-label="Purchases per month"></div>
+                        </div>
+                        <div class="coverage-legend">
+                            <span><i class="swatch swatch-scale"></i> Less → more spent</span>
+                            <span><i class="swatch swatch-low"></i> Unusually low (maybe incomplete)</span>
+                            <span><i class="swatch swatch-missing"></i> Missing: no transactions</span>
+                            <span><i class="swatch swatch-none"></i> Not in use yet</span>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
                             <h2>Spending by category</h2>
                             <span class="muted">per month</span>
                         </div>
@@ -466,6 +488,17 @@
                 <div class="field field-action">
                     <button id="retrieveButton" class="btn btn-secondary">Refresh</button>
                 </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head">
+                    <h2>Totals</h2>
+                    <span class="muted">for the filters above · tap a tile to filter</span>
+                </div>
+                <h3 class="totals-heading">By card</h3>
+                <div id="cardTotals" class="totals-grid"></div>
+                <h3 class="totals-heading">By card holder</h3>
+                <div id="holderTotals" class="totals-grid"></div>
             </div>
 
             <div class="card">
