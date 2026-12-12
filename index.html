@@ -220,10 +220,62 @@
                     </div>
                     <div class="card">
                         <div class="card-head">
-                            <h2>Spending by category</h2>
-                            <span class="muted">per month</span>
+                            <div>
+                                <h2>Cash flow</h2>
+                                <span class="muted">money in vs. money out each month</span>
+                            </div>
+                        </div>
+                        <form id="cashFlowForm" class="cash-form" autocomplete="off">
+                            <div class="field">
+                                <label for="cfIncome">Take-home pay / month</label>
+                                <input type="number" id="cfIncome" min="0" step="50" inputmode="decimal" placeholder="0">
+                            </div>
+                            <div class="field">
+                                <label for="cfHousing">Rent or mortgage</label>
+                                <input type="number" id="cfHousing" min="0" step="50" inputmode="decimal" placeholder="0">
+                            </div>
+                            <div class="field">
+                                <label for="cfLoans">Loan payments</label>
+                                <input type="number" id="cfLoans" min="0" step="50" inputmode="decimal" placeholder="car, student…">
+                            </div>
+                            <div class="field">
+                                <label for="cfBills">Bills not on cards</label>
+                                <input type="number" id="cfBills" min="0" step="10" inputmode="decimal" placeholder="utilities, phone…">
+                            </div>
+                            <div class="field">
+                                <label for="cfOther">Other cash spending</label>
+                                <input type="number" id="cfOther" min="0" step="10" inputmode="decimal" placeholder="childcare, tuition…">
+                            </div>
+                            <div class="field">
+                                <label for="cfRegion">Compare with</label>
+                                <select id="cfRegion"></select>
+                            </div>
+                        </form>
+                        <div id="cashFlowSummary" class="cash-summary"></div>
+                        <div class="chart-box chart-md"><canvas id="cashFlowChart" aria-label="Monthly money in and out"></canvas></div>
+                        <p class="muted small chart-note">Monthly amounts you pay outside your cards. They're saved with your data on this
+                            device and added to the category share and regional comparison charts when no card, holder or category
+                            filter is set.</p>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2>Credit line use</h2>
+                                <span class="muted">each card's purchases in a month ÷ its credit limit</span>
+                            </div>
+                        </div>
+                        <div id="utilizationSummary" class="coverage-summary"></div>
+                        <div id="utilizationBox" class="chart-box chart-md"><canvas id="utilizationChart" aria-label="Credit line use per card"></canvas></div>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2>Spending by category</h2>
+                                <span class="muted">share of each month · hover for dollars</span>
+                            </div>
                         </div>
                         <div class="chart-box chart-md"><canvas id="monthlyExpenseByCategoryChart"></canvas></div>
+                        <p class="muted small chart-note" id="shareNote"></p>
                     </div>
                     <div class="two-col">
                         <div class="card">
@@ -243,10 +295,15 @@
                     </div>
                     <div class="card">
                         <div class="card-head">
-                            <h2>Transaction sizes</h2>
-                            <span class="muted">flagged outliers highlighted · click a point to edit</span>
+                            <div>
+                                <h2>You vs. average household</h2>
+                                <span class="muted" id="baselineSubtitle"></span>
+                            </div>
                         </div>
-                        <div class="chart-box chart-md"><canvas id="outlierScatterChart"></canvas></div>
+                        <div class="chart-box chart-lg"><canvas id="baselineChart" aria-label="Your spending mix compared with the regional average"></canvas></div>
+                        <p class="muted small chart-note">Average shares from the U.S. Bureau of Labor Statistics Consumer Expenditure Survey
+                            (2022, by region), grouped into this app's categories and scaled to the lines you have. Pick the region under
+                            Cash flow.</p>
                     </div>
                     <div class="two-col">
                         <div class="card">
@@ -291,13 +348,24 @@
                             <div id="wordCloudContainer" class="word-cloud"></div>
                         </div>
                     </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2>Spending by tag</h2>
+                                <span class="muted">projects and one-off costs · click a bar to list them</span>
+                            </div>
+                        </div>
+                        <p id="tagEmpty" class="muted">No tags yet. Open a transaction and add tags like <em>moving</em>, <em>college
+                            fees</em> or <em>home improvement</em>, or tag a whole filtered list on the Transactions page.</p>
+                        <div id="tagBox" class="chart-box" hidden><canvas id="tagChart" aria-label="Spending per tag"></canvas></div>
+                    </div>
                 </div>
 
                 <aside class="dash-side">
                     <div class="card">
                         <div class="card-head">
                             <h2>Largest purchases</h2>
-                            <span class="muted">top 20</span>
+                            <span class="muted">top 20 · ✎ to edit</span>
                         </div>
                         <ul id="topNList" class="tx-list scrollable-y"></ul>
                     </div>
@@ -466,6 +534,14 @@
                     <select id="updateCategoryDropDown"></select>
                 </div>
                 <div class="field">
+                    <label for="updateSubCategory">Sub category</label>
+                    <select id="updateSubCategory"><option value="all">All</option></select>
+                </div>
+                <div class="field">
+                    <label for="updateTag">Tag</label>
+                    <select id="updateTag"><option value="all">All</option></select>
+                </div>
+                <div class="field">
                     <label for="updateStatus">Type</label>
                     <select id="updateStatus">
                         <option value="all">All</option>
@@ -473,6 +549,7 @@
                         <option value="purchase">Purchases</option>
                         <option value="reimbursable">Awaiting reimbursement</option>
                         <option value="reimbursed">Reimbursed</option>
+                        <option value="partial">Split (partly reimbursed)</option>
                         <option value="payment">Payments &amp; credits</option>
                         <option value="excluded">Excluded</option>
                     </select>
@@ -503,8 +580,8 @@
 
             <div class="card">
                 <div class="card-head">
-                    <h2>Results</h2>
-                    <span id="editSummary" class="muted"></span>
+                    <h2>Results <span id="editSummary" class="muted"></span></h2>
+                    <button id="bulkTagButton" class="btn btn-ghost btn-sm" type="button" title="Add a tag to every transaction listed">#&nbsp;Tag all shown…</button>
                 </div>
                 <div id="transactionOutput" class="table-container"></div>
             </div>
@@ -799,7 +876,26 @@
                             <option value="">Not reimbursable</option>
                             <option value="pending">Awaiting reimbursement</option>
                             <option value="reimbursed">Reimbursed</option>
+                            <option value="partial">Split: others paid part of it</option>
                         </select>
+                    </div>
+                    <div class="field span-2 split-box" id="editSplitField" hidden>
+                        <label for="editReimbPct">Others paid back (%)</label>
+                        <div class="split-row">
+                            <input type="number" id="editReimbPct" min="1" max="99" step="0.1" inputmode="decimal">
+                            <span class="muted small">or split evenly between this many people:</span>
+                            <button type="button" class="btn btn-ghost btn-sm" data-split="2">2</button>
+                            <button type="button" class="btn btn-ghost btn-sm" data-split="3">3</button>
+                            <button type="button" class="btn btn-ghost btn-sm" data-split="4">4</button>
+                            <button type="button" class="btn btn-ghost btn-sm" data-split="5">5</button>
+                            <button type="button" class="btn btn-ghost btn-sm" data-split="6">6</button>
+                        </div>
+                        <span id="editSplitInfo" class="cell-sub wrap"></span>
+                    </div>
+                    <div class="field span-2">
+                        <label for="editTags">Tags</label>
+                        <input type="text" id="editTags" list="tagSuggestions" placeholder="e.g. moving, college fees, home improvement" maxlength="200">
+                        <datalist id="tagSuggestions"></datalist>
                     </div>
                     <label class="checkbox span-2">
                         <input type="checkbox" id="editRemember">
@@ -813,6 +909,10 @@
             </form>
         </div>
     </div>
+
+    <button id="toTopButton" class="to-top" type="button" aria-label="Back to top" title="Back to top">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 5.5l-7 7 1.4 1.4 4.6-4.6V20h2V9.3l4.6 4.6 1.4-1.4z"/></svg>
+    </button>
 
     <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 

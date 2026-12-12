@@ -572,7 +572,7 @@ h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
 .setting-list { list-style: none; margin: 0 0 12px; padding: 0; }
 .setting-row {
   display: grid;
-  grid-template-columns: 12px minmax(120px, 1.2fr) minmax(140px, 1.3fr) minmax(110px, 1fr) auto auto;
+  grid-template-columns: 12px minmax(110px, 1.2fr) minmax(130px, 1.3fr) minmax(100px, 1fr) minmax(90px, 0.8fr) auto auto;
   gap: 10px;
   align-items: end;
   padding: 10px 0;
@@ -1091,3 +1091,80 @@ h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
 .coverage-scroll { max-width: 100%; }
 /* The grid must be as wide as its columns so the sticky labels stay in view while scrolling. */
 .coverage-grid { width: max-content; min-width: 100%; }
+
+/* ---------- v1.4: cash flow, credit use, tags, splits, back to top ---------- */
+.chart-lg { height: 360px; }
+.chart-note { margin: 8px 0 0; }
+.cash-form {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin-bottom: 12px;
+}
+.cash-form .field { min-width: 0; }
+.cash-form label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cash-summary { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; margin-bottom: 8px; font-size: 14px; }
+.cash-summary strong { font-variant-numeric: tabular-nums; }
+.cash-summary > .small { flex-basis: 100%; }
+.cash-summary .good strong, .coverage-summary strong.good { color: var(--success); }
+.cash-summary .bad strong, .coverage-summary strong.bad { color: var(--danger-text); }
+
+.badge-split { color: var(--text-2); background: var(--surface-2); border-color: var(--border-strong); }
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tag-chip:hover { text-decoration: underline; }
+
+.split-box { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); }
+.split-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.split-row input { width: 110px; flex: 0 0 auto; }
+.split-row .btn-sm { min-width: 34px; padding: 0 8px; }
+
+.tx-row-edit { grid-template-columns: 34px minmax(0, 1fr) auto 32px; }
+.tx-row .edit-btn { width: 32px; height: 32px; color: var(--text-2); }
+.tx-row .edit-btn:hover { color: var(--primary); }
+
+.to-top {
+  position: fixed;
+  right: 20px;
+  bottom: 24px;
+  z-index: 25;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+}
+.to-top.show { opacity: 1; transform: none; pointer-events: auto; }
+.to-top:hover { border-color: var(--primary); color: var(--primary); }
+
+@media (max-width: 1280px) {
+  .cash-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .cash-form { grid-template-columns: 1fr 1fr; }
+  .chart-lg { height: 320px; }
+  .to-top { right: 14px; bottom: calc(80px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .to-top { transition: none; }
+}

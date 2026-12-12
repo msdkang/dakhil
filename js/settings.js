@@ -204,6 +204,7 @@ function renderCards() {
             <div class="field"><label>Name</label><input type="text" class="card-name" value="${escapeHtml(c.name)}"></div>
             <div class="field"><label>Statement format</label><select class="card-format">${formatOptions(c.formatId)}</select></div>
             <div class="field"><label>Usual card holder</label><select class="card-holder">${holderOptions(c.holder)}</select></div>
+            <div class="field"><label>Credit limit</label><input type="number" class="card-limit" min="0" step="100" inputmode="decimal" placeholder="e.g. 10000" value="${c.limit > 0 ? c.limit : ''}"></div>
             <span class="muted card-count">${(counts.get(c.name) || 0).toLocaleString()} transactions</span>
             <button class="icon-btn card-remove" aria-label="Remove card ${escapeHtml(c.name)}">✕</button>
         </li>`).join('') : '<li class="empty-state">No cards yet. Add one below.</li>';
@@ -219,7 +220,7 @@ function addCard(e) {
         toast(`A card called ${name} already exists.`, 'error');
         return;
     }
-    cards.push({ id: newId('card'), name, formatId: $id('newCardFormat').value, holder: $id('newCardHolder').value });
+    cards.push({ id: newId('card'), name, formatId: $id('newCardFormat').value, holder: $id('newCardHolder').value, limit: 0 });
     $id('newCardName').value = '';
     configChanged();
     toast(`Added ${name}.`, 'success');
@@ -244,6 +245,9 @@ function onCardChange(e) {
         card.formatId = e.target.value;
     } else if (e.target.classList.contains('card-holder')) {
         card.holder = e.target.value;
+    } else if (e.target.classList.contains('card-limit')) {
+        const limit = parseAmount(e.target.value);
+        card.limit = Number.isFinite(limit) && limit > 0 ? Math.round(limit) : 0;
     }
     configChanged();
 }
