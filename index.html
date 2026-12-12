@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#111827">
+    <meta name="theme-color" content="#000000">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <!--
       Privacy: the app only loads files from its own origin and may not send
@@ -20,6 +20,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
     <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
     <link rel="stylesheet" href="styles.css">
+    <script src="js/theme.js"></script>
     <!-- Libraries are bundled locally (no CDN): Chart.js 4.4.1, SheetJS 0.20.3 -->
     <script src="vendor/chart.umd.min.js" defer></script>
     <script src="vendor/xlsx.full.min.js" defer></script>
@@ -65,11 +66,24 @@
         </nav>
         <div class="header-actions">
             <span id="saveStatus" class="save-status"></span>
+            <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch between light and dark theme" title="Light / dark theme">
+                <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.3 22a10 10 0 0 1-2.6-19.7 1 1 0 0 1 1.2 1.3A7.5 7.5 0 0 0 20.4 13a1 1 0 0 1 1.3 1.2A10 10 0 0 1 12.3 22z"/></svg>
+                <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zM11 1h2v3h-2zm0 19h2v3h-2zM3.5 4.9l1.4-1.4 2.1 2.1-1.4 1.4zm13.1 13.1 1.4-1.4 2.1 2.1-1.4 1.4zM1 11h3v2H1zm19 0h3v2h-3zM3.5 19.1l2.1-2.1 1.4 1.4-2.1 2.1zM16.6 6l2.1-2.1 1.4 1.4-2.1 2.1z"/></svg>
+            </button>
             <button id="saveButton" class="btn btn-primary">Save</button>
         </div>
     </header>
 
     <main class="main-body">
+        <div id="fileCopyBanner" class="card storage-banner" hidden>
+            <div>
+                <strong><span id="fileCopyBannerFile"></span> is out of date.</strong>
+                Your latest changes are saved in this browser only.
+            </div>
+            <div class="page-actions">
+                <button id="fileCopyBannerSave" class="btn btn-primary">Save to file</button>
+            </div>
+        </div>
         <div id="storageBanner" class="card storage-banner" hidden>
             <div>
                 <strong>Your data is in <span id="storageBannerFile"></span>.</strong>
@@ -169,12 +183,24 @@
 
             <div class="dash-grid">
                 <div class="dash-main">
-                    <div class="card">
-                        <div class="card-head">
-                            <h2>Spending vs. payments</h2>
-                            <span class="muted">per month</span>
+                    <div class="card hero-card">
+                        <div class="hero-head">
+                            <div>
+                                <div class="hero-label" id="heroLabel">Spending</div>
+                                <div class="hero-value" id="heroValue">—</div>
+                                <div class="hero-change" id="heroChange"></div>
+                            </div>
+                            <div class="hero-legend" id="heroLegend"></div>
                         </div>
-                        <div class="chart-box chart-md"><canvas id="monthlyExpenseChart"></canvas></div>
+                        <div class="chart-box chart-hero"><canvas id="monthlyExpenseChart"
+                                aria-label="Monthly spending and payments"></canvas></div>
+                        <div class="range-pills" role="group" aria-label="Period">
+                            <button class="range-pill" data-range="3m">3M</button>
+                            <button class="range-pill" data-range="6m">6M</button>
+                            <button class="range-pill" data-range="12m">1Y</button>
+                            <button class="range-pill" data-range="ytd">YTD</button>
+                            <button class="range-pill" data-range="all">ALL</button>
+                        </div>
                     </div>
                     <div class="card">
                         <div class="card-head">
@@ -326,8 +352,8 @@
                             <div class="kpi-sub" id="reimbDoneCount"></div>
                         </div>
                     </div>
-                    <p class="muted hint">Reimbursed purchases no longer count toward spending. Pending ones still do until you
-                        mark them received. If the money came back as a credit on the card, mark that credit as
+                    <p class="muted hint">Reimbursable purchases, pending or received, are left out of spending, the monthly
+                        charts and the averages. If the money came back as a credit on the card, mark that credit as
                         <em>Exclude</em> so it isn't counted as a payment.</p>
                     <ul id="reimbList" class="tx-list"></ul>
                 </div>
@@ -483,19 +509,34 @@
                     </div>
                     <div class="storage-option" id="storageModeFile">
                         <h3>A file you choose</h3>
-                        <p class="muted">Keep the database as a .json file in a folder you pick (for example Documents or
-                            a synced folder). Chrome and Edge on a computer.</p>
+                        <p class="muted" id="fsSupportedNote">Keep the database as a .json file in a folder you pick (for
+                            example Documents or a synced folder). Changes are saved straight into the file.</p>
+                        <p class="muted" id="fsCopyNote" hidden>Open a .json database file from your phone, iCloud Drive,
+                            Google Drive or Downloads. You work on a copy in this browser; tap <strong>Save to file</strong>
+                            to store the updated file back where you keep it.</p>
                         <div class="page-actions">
                             <button id="storageCreateFile" class="btn btn-secondary btn-sm">Create database file…</button>
                             <button id="storageOpenFile" class="btn btn-secondary btn-sm">Open database file…</button>
+                            <label id="storageOpenCopy" class="btn btn-secondary btn-sm file-btn" hidden>
+                                Open database file…
+                                <input type="file" id="storageOpenCopyInput">
+                            </label>
+                            <button id="storageSaveCopy" class="btn btn-primary btn-sm" hidden>Save to file</button>
                             <button id="storageReconnectBtn" class="btn btn-primary btn-sm" hidden>Reconnect</button>
                         </div>
-                        <p id="fsUnsupported" class="muted small" hidden>This browser can't save to a chosen file. Use
-                            browser storage and download backups instead.</p>
+                        <p id="fileCopyStatus" class="muted small" hidden></p>
                     </div>
                 </div>
 
                 <div class="settings-grid">
+                    <div class="field">
+                        <label for="themeSelect">Theme</label>
+                        <select id="themeSelect">
+                            <option value="system">Same as this device</option>
+                            <option value="light">Light</option>
+                            <option value="dark">Dark</option>
+                        </select>
+                    </div>
                     <label class="checkbox">
                         <input type="checkbox" id="autosaveInput">
                         Save automatically after every change
@@ -516,7 +557,7 @@
                         <button id="backupButton" class="btn btn-secondary">Download backup</button>
                         <label class="btn btn-secondary file-btn">
                             Restore backup…
-                            <input type="file" id="restoreInput" accept=".json,application/json">
+                            <input type="file" id="restoreInput">
                         </label>
                     </div>
                 </div>
