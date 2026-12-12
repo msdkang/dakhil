@@ -3,218 +3,733 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#111827">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <!--
+      Privacy: the app only loads files from its own origin and may not send
+      data anywhere (connect-src 'self', no third-party scripts). Statements
+      are read in the browser and stored on this device only.
+    -->
+    <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'">
+    <meta name="referrer" content="no-referrer">
     <title>Dakhil's Wallet</title>
-    <!-- Include SheetJS -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.16.9/xlsx.full.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/jqcloud/1.0.4/jqcloud.min.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jqcloud/1.0.4/jqcloud.min.js"></script>
+    <meta name="description" content="Private, offline expense tracker. Your statements never leave your device.">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+    <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
     <link rel="stylesheet" href="styles.css">
+    <!-- Libraries are bundled locally (no CDN): Chart.js 4.4.1, SheetJS 0.20.3 -->
+    <script src="vendor/chart.umd.min.js" defer></script>
+    <script src="vendor/xlsx.full.min.js" defer></script>
+    <script src="js/rules.js" defer></script>
+    <script src="js/formats.js" defer></script>
+    <script src="js/storage.js" defer></script>
+    <script src="js/app.js" defer></script>
+    <script src="js/settings.js" defer></script>
 </head>
 
-<body class="gray-white-theme">
-    <!-- Top bar menu -->
-    <div class="top-bar">
-        <img src="img/logo light.png" alt="DKHL" style="width: 80px; height: 50px;">
-        <div class="site-name">
-            <h1>
-            </h1>
-
-        </div>
-        <div class="menu-options">
-            <ul>
-                <li><a class="tab-link" data-tab="home-tab">Summary</a></li>
-                <li><a class="tab-link" data-tab="data-tab">Add</a></li>
-                <li><a class="tab-link" data-tab="edit-tab">Edit</a></li>
-            </ul>
-        </div>
-    </div>
-
-    <!-- Main body -->
-    <div class="main-body">
-        <!-- Home tab -->
-        <div id="home-tab" class="tab-content active">
-            <div class="input-row" style="grid-template-columns: 1fr 1fr 1fr 1fr 1fr 1fr;">
-                <span class="container-item">
-                    <label>Start Date:</label>
-                    <input type="date" id="startDate" name="startDate">
-                </span>
-                <span class="container-item">
-                    <label>End Date:</label>
-                    <input type="date" id="endDate" name="endDate">
-                </span>
-                <span class="container-item">
-                    <label for="summaryCategory">Category:</label>
-                    <select id="summaryCategory">
-                    </select>
-                </span>
-                <span class="container-item">
-                    <label for="summaryCard">Bank:</label>
-                    <select id="summaryCard">
-                    </select>
-                </span>
-                <span class="container-item">
-                    <label for="summaryCardHolder">Card Holder:</label>
-                    <select id="summaryCardHolder">
-                    </select>
-                </span>
-                <span>
-                    <button onclick="summary()">Filter</button>
-                </span>
+<body>
+    <!-- Header -->
+    <header class="app-header">
+        <div class="brand">
+            <img src="img/logo light.png" alt="DKHL logo">
+            <div>
+                <div class="brand-name">Dakhil's Wallet</div>
+                <div class="brand-sub">Household spending</div>
             </div>
-            <div class=" container-row" style="grid-template-columns: 1fr 1fr 1fr 1fr;">
+        </div>
+        <nav class="tabs" role="tablist">
+            <button class="tab-link" role="tab" data-tab="home-tab">
+                <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4zm0 7h6v-5H4zm10 0h6v-9h-6zm0-16v5h6V4z"/></svg>
+                <span class="tab-label">Dashboard</span>
+            </button>
+            <button class="tab-link" role="tab" data-tab="review-tab">
+                <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h9l.4 2H20v10h-7l-.4-2H7v7z"/></svg>
+                <span class="tab-label">Review</span>
+                <span id="reviewBadge" class="nav-badge" hidden></span>
+            </button>
+            <button class="tab-link" role="tab" data-tab="edit-tab">
+                <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg>
+                <span class="tab-label">Transactions</span>
+            </button>
+            <button class="tab-link" role="tab" data-tab="data-tab">
+                <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 16V7.8l-3.6 3.6L6 10l6-6 6 6-1.4 1.4L13 7.8V16zm-7 4v-5h2v3h12v-3h2v5z"/></svg>
+                <span class="tab-label">Import</span>
+            </button>
+            <button class="tab-link" role="tab" data-tab="settings-tab">
+                <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+                <span class="tab-label">Settings</span>
+            </button>
+        </nav>
+        <div class="header-actions">
+            <span id="saveStatus" class="save-status"></span>
+            <button id="saveButton" class="btn btn-primary">Save</button>
+        </div>
+    </header>
 
-                <span class="container-item my-tile">
-                    <label>Total Exp</label>
-                    <h1 id="total-cost">100.00 $</h1>
-                    <h2 id="total-cost-sub">100.00 $</h2>
-                </span>
-                <span class="container-item my-tile"><label>Monthly Exp</label>
-                    <h1 id="monthly-cost">100.00 $</h1>
-                    <h2 id="monthly-cost-sub">100.00 $</h2>
-                </span>
-                <span class="container-item my-tile"><label>Total Pay</label>
-                    <h1 id="total-payment">100.00 $</h1>
-                    <h2 id="total-payment-sub">100.00 $</h2>
-                </span>
-                <span class="container-item my-tile"><label>Monthly Pay</label>
-                    <h1 id="monthly-payment">100.00</h1>
-                    <h2 id="monthly-payment-sub">100.00 $</h2>
-                </span>
+    <main class="main-body">
+        <div id="storageBanner" class="card storage-banner" hidden>
+            <div>
+                <strong>Your data is in <span id="storageBannerFile"></span>.</strong>
+                The browser needs your permission again to open it.
             </div>
-            <br>
-            <div class="container">
-                <div class="left">
-                    <span class="my-page-header">Summary Charts</span>
-                    <canvas id="monthlyExpenseChart"></canvas>
-                    <span class="horizontal-space"></span>
-                    <canvas id="monthlyExpenseByCategoryChart"></canvas>
-                    <span class="horizontal-space"></span>
-                    <div class="container-row" style="grid-template-columns: 1fr 1fr;">
-                        <span class="container-item">
-                            <canvas id="categoryPieChart"></canvas>
-                        </span>
-                        <span class="container-item">
-                            <canvas id="bankPieChart"></canvas>
-                        </span>
-                    </div>
-                    <span class="horizontal-space"></span>
-                    <span class="my-page-header">Category Charts</span>
-                    <select id="categoryDropDownForChart">
-                    </select>
-                    <div class="container-row" style="grid-template-columns: 1fr 1fr;">
-                        <span class="container-item">
-                            <canvas id="subCategoryBarChart" style="width: 300px; height: 300px;"></canvas>
-                        </span>
-                        <span class="container-item">
-                            <div id="wordCloudContainer" style="width: 300px; height: 300px;"></div>
-                        </span>
-                    </div>
+            <div class="page-actions">
+                <button id="storageReconnect" class="btn btn-primary">Reconnect</button>
+                <button id="storageUseBrowser" class="btn btn-secondary">Use browser storage instead</button>
+            </div>
+        </div>
+
+        <!-- ============ Dashboard ============ -->
+        <section id="home-tab" class="tab-content" role="tabpanel">
+            <div class="page-head">
+                <div>
+                    <h1>Dashboard</h1>
+                    <p class="muted">Spending, payments and trends for the selected period.</p>
                 </div>
-                <div class="right">
-                    <span class="my-page-header">Top 20 Transactions</span>
-                    <div class='scrollable-y'>
-                        <ul id="topNList" class="my-list"></ul>
-                    </div>
-                    <span class="horizontal-space"></span>
-                    <span class="my-page-header">Recurring Expenses</span>
-                    <div class='scrollable-y'>
-                        <ul id="recurringExpensesList" class="my-list"></ul>
-                    </div>
+                <button class="btn btn-secondary filter-toggle" data-toggle-filters="dashFilters"
+                    aria-expanded="false">Filters</button>
+            </div>
+
+            <div class="card filter-bar" id="dashFilters">
+                <div class="field">
+                    <label for="rangePreset">Period</label>
+                    <select id="rangePreset">
+                        <option value="3m">Last 3 months</option>
+                        <option value="6m" selected>Last 6 months</option>
+                        <option value="12m">Last 12 months</option>
+                        <option value="ytd">Year to date</option>
+                        <option value="all">All time</option>
+                        <option value="custom">Custom</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="startDate">From</label>
+                    <input type="date" id="startDate">
+                </div>
+                <div class="field">
+                    <label for="endDate">To</label>
+                    <input type="date" id="endDate">
+                </div>
+                <div class="field">
+                    <label for="summaryCategory">Category</label>
+                    <select id="summaryCategory"></select>
+                </div>
+                <div class="field">
+                    <label for="summaryCard">Card</label>
+                    <select id="summaryCard"></select>
+                </div>
+                <div class="field">
+                    <label for="summaryCardHolder">Card holder</label>
+                    <select id="summaryCardHolder"></select>
+                </div>
+                <div class="field field-action">
+                    <button id="filterButton" class="btn btn-primary">Apply</button>
                 </div>
             </div>
-        </div>
-        <!-- Data tab -->
-        <div id="data-tab" class="tab-content">
-            <div class="input-row" style="grid-template-columns: 3fr 2fr 1.5fr 1.5fr 1fr 1fr 1fr 1fr 1fr;">
-                <span class="container-item"><label for="fileInput">File:</label>
-                    <input type="file" id="fileInput" /></span>
-                <span class="container-item">
-                    <label for="isTemplateInput">File in Template:</label>
-                    <input type="checkbox" id="isTemplateInput" name="isTemplateInput">
-                </span>
-                <span class="container-item"><label for="bankDropDown">Bank:</label>
-                    <select id="bankDropDown">
-                    </select></span>
-                <span class="container-item"><label for="userDropDown">Card Holder:</label>
-                    <select id="userDropDown">
-                    </select></span>
-                <span class="container-item">
-                    <button id="convertButton">Add</button></span>
-                <span class="container-item">
-                    <button id="downloadButton">Download</button>
-                </span>
-                <span class="container-item">
-                    <button onclick="deleteData()">Delete All</button>
-                </span>
-                <span class="container-item">
-                    <button onclick="saveJSONToLocalStorage()">Save</button>
-                </span>
-                <span class="container-item">
-                    <button onclick="refreshPage()">refresh</button>
-                </span>
+
+            <div id="dashboardEmpty" class="card empty-banner" hidden>
+                No transactions match these filters. Widen the period or
+                <button class="link-btn" data-goto-tab="data-tab">import a statement</button>.
             </div>
-            <br>
-            <span class="my-page-header">Log File</span>
-            <div class="container-row scrollable-y" style="grid-template-columns: 1fr; height: 300px;">
-                <ul id="fileList" class = 'my-list'></ul>
+
+            <div class="kpi-grid">
+                <div class="card kpi">
+                    <div class="kpi-label">Total spending</div>
+                    <div class="kpi-value" id="total-cost">—</div>
+                    <div class="kpi-sub" id="total-cost-sub"></div>
+                </div>
+                <div class="card kpi">
+                    <div class="kpi-label">Avg. monthly spending</div>
+                    <div class="kpi-value" id="monthly-cost">—</div>
+                    <div class="kpi-sub" id="monthly-cost-sub"></div>
+                </div>
+                <div class="card kpi">
+                    <div class="kpi-label">Total payments</div>
+                    <div class="kpi-value" id="total-payment">—</div>
+                    <div class="kpi-sub" id="total-payment-sub"></div>
+                </div>
+                <div class="card kpi">
+                    <div class="kpi-label">Avg. monthly payments</div>
+                    <div class="kpi-value" id="monthly-payment">—</div>
+                    <div class="kpi-sub" id="monthly-payment-sub"></div>
+                </div>
+                <button class="card kpi kpi-link" id="flaggedTile" type="button">
+                    <div class="kpi-label"><span class="flag-mark">⚑</span> Needs review</div>
+                    <div class="kpi-value" id="flagged-count">0</div>
+                    <div class="kpi-sub" id="flagged-sub"></div>
+                </button>
+                <button class="card kpi kpi-link" id="reimbTile" type="button">
+                    <div class="kpi-label">Awaiting reimbursement</div>
+                    <div class="kpi-value" id="reimb-pending">—</div>
+                    <div class="kpi-sub" id="reimb-sub"></div>
+                </button>
             </div>
-            <br>
-            <span class="horizontal-space"></span>
-            <span class="my-page-header">Transactions</span>
-            <div class="container-row" style="grid-template-columns: 1fr">
+
+            <div class="dash-grid">
+                <div class="dash-main">
+                    <div class="card">
+                        <div class="card-head">
+                            <h2>Spending vs. payments</h2>
+                            <span class="muted">per month</span>
+                        </div>
+                        <div class="chart-box chart-md"><canvas id="monthlyExpenseChart"></canvas></div>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <h2>Spending by category</h2>
+                            <span class="muted">per month</span>
+                        </div>
+                        <div class="chart-box chart-md"><canvas id="monthlyExpenseByCategoryChart"></canvas></div>
+                    </div>
+                    <div class="two-col">
+                        <div class="card">
+                            <div class="card-head">
+                                <h2>Category share</h2>
+                                <span class="muted">avg / month</span>
+                            </div>
+                            <div class="chart-box chart-sm"><canvas id="categoryPieChart"></canvas></div>
+                        </div>
+                        <div class="card">
+                            <div class="card-head">
+                                <h2>Card usage</h2>
+                                <span class="muted">avg / month</span>
+                            </div>
+                            <div class="chart-box chart-sm"><canvas id="bankPieChart"></canvas></div>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <h2>Transaction sizes</h2>
+                            <span class="muted">flagged outliers highlighted · click a point to edit</span>
+                        </div>
+                        <div class="chart-box chart-md"><canvas id="outlierScatterChart"></canvas></div>
+                    </div>
+                    <div class="two-col">
+                        <div class="card">
+                            <div class="card-head">
+                                <h2>Month pace</h2>
+                                <span class="muted" id="paceSubtitle"></span>
+                            </div>
+                            <div class="chart-box chart-sm"><canvas id="monthPaceChart"></canvas></div>
+                        </div>
+                        <div class="card">
+                            <div class="card-head">
+                                <h2>Latest month vs. average</h2>
+                                <span class="muted">by category</span>
+                            </div>
+                            <div class="chart-box chart-sm"><canvas id="categoryCompareChart"></canvas></div>
+                        </div>
+                    </div>
+                    <div class="two-col">
+                        <div class="card">
+                            <div class="card-head">
+                                <h2>Top merchants</h2>
+                                <span class="muted">total in period</span>
+                            </div>
+                            <div class="chart-box chart-sm"><canvas id="topMerchantsChart"></canvas></div>
+                        </div>
+                        <div class="card">
+                            <div class="card-head">
+                                <h2>Day of week</h2>
+                                <span class="muted">avg spend per day</span>
+                            </div>
+                            <div class="chart-box chart-sm"><canvas id="weekdayChart"></canvas></div>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <h2>Category breakdown</h2>
+                            <select id="categoryDropDownForChart" class="select-inline"
+                                aria-label="Category to break down"></select>
+                        </div>
+                        <div class="two-col">
+                            <div class="chart-box chart-sm"><canvas id="subCategoryBarChart"></canvas></div>
+                            <div id="wordCloudContainer" class="word-cloud"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <aside class="dash-side">
+                    <div class="card">
+                        <div class="card-head">
+                            <h2>Largest purchases</h2>
+                            <span class="muted">top 20</span>
+                        </div>
+                        <ul id="topNList" class="tx-list scrollable-y"></ul>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <h2>Recurring expenses</h2>
+                            <span class="muted">same amount, 2+ months</span>
+                        </div>
+                        <ul id="recurringExpensesList" class="tx-list scrollable-y"></ul>
+                    </div>
+                </aside>
+            </div>
+        </section>
+
+        <!-- ============ Review ============ -->
+        <section id="review-tab" class="tab-content" role="tabpanel">
+            <div class="page-head">
+                <div>
+                    <h1>Review</h1>
+                    <p class="muted">Large and unusual transactions are flagged here. Decide what each one is, and track what you
+                        expect to be reimbursed for.</p>
+                </div>
+            </div>
+
+            <div class="card settings-bar">
+                <div class="field">
+                    <label for="setLargePurchase">Flag purchases from ($)</label>
+                    <input type="number" id="setLargePurchase" min="0" step="50">
+                </div>
+                <div class="field">
+                    <label for="setLargePayment">Flag payments / credits from ($)</label>
+                    <input type="number" id="setLargePayment" min="0" step="100">
+                </div>
+                <div class="field">
+                    <label for="setSensitivity">Unusual-for-category detection</label>
+                    <select id="setSensitivity">
+                        <option value="5">Low (only extreme)</option>
+                        <option value="3.5">Normal</option>
+                        <option value="2.5">High (more flags)</option>
+                    </select>
+                </div>
+                <p class="muted settings-note">"Unusual" compares each purchase with what's typical for its category, so a
+                    $300 grocery run can be flagged even below the large-purchase amount.</p>
+            </div>
+
+            <div class="review-grid">
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Needs review <span id="reviewCount" class="muted"></span></h2>
+                        <button id="reviewAllButton" class="btn btn-ghost btn-sm">Mark all as reviewed</button>
+                    </div>
+                    <ul id="reviewList" class="tx-list"></ul>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Reimbursements</h2>
+                    </div>
+                    <div class="reimb-summary">
+                        <div class="reimb-stat">
+                            <div class="kpi-label">Awaiting</div>
+                            <div class="kpi-value" id="reimbPendingTotal">—</div>
+                            <div class="kpi-sub" id="reimbPendingCount"></div>
+                        </div>
+                        <div class="reimb-stat">
+                            <div class="kpi-label">Reimbursed</div>
+                            <div class="kpi-value" id="reimbDoneTotal">—</div>
+                            <div class="kpi-sub" id="reimbDoneCount"></div>
+                        </div>
+                    </div>
+                    <p class="muted hint">Reimbursed purchases no longer count toward spending. Pending ones still do until you
+                        mark them received. If the money came back as a credit on the card, mark that credit as
+                        <em>Exclude</em> so it isn't counted as a payment.</p>
+                    <ul id="reimbList" class="tx-list"></ul>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============ Import ============ -->
+        <section id="data-tab" class="tab-content" role="tabpanel">
+            <div class="page-head">
+                <div>
+                    <h1>Import statements</h1>
+                    <p class="muted">Upload a CSV or Excel export from your bank. The bank is detected automatically.</p>
+                </div>
+                <div class="page-actions">
+                    <button id="recategorizeButton" class="btn btn-secondary"
+                        title="Re-run the category rules on every transaction (manual edits are kept)">Re-categorize</button>
+                    <button id="downloadButton" class="btn btn-secondary">Download CSV</button>
+                    <button id="deleteButton" class="btn btn-danger-ghost">Delete all</button>
+                </div>
+            </div>
+
+            <div class="card import-card">
+                <label class="dropzone" for="fileInput">
+                    <input type="file" id="fileInput" accept=".csv,.xlsx,.xls">
+                    <span class="dropzone-icon" aria-hidden="true">⬆</span>
+                    <span id="fileName" class="cell-main">Choose a CSV or Excel statement</span>
+                    <span id="detectedBank" class="cell-sub"></span>
+                </label>
+                <div class="import-fields">
+                    <div class="field">
+                        <label for="importCard">Card</label>
+                        <select id="importCard"></select>
+                    </div>
+                    <div class="field">
+                        <label for="importHolder">Card holder</label>
+                        <select id="importHolder"></select>
+                    </div>
+                    <div class="field span-all">
+                        <label for="importFormat">Statement format</label>
+                        <select id="importFormat"></select>
+                    </div>
+                    <p class="muted span-all import-note">Cards, holders and formats are managed on the
+                        <button class="link-btn" data-goto-tab="settings-tab">Settings</button> page.</p>
+                    <button id="convertButton" class="btn btn-primary">Import</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head">
+                    <h2>Imported files</h2>
+                </div>
+                <ul id="fileList" class="file-list scrollable-y"></ul>
+            </div>
+
+            <div class="card">
+                <div class="card-head">
+                    <h2>All transactions</h2>
+                    <span id="transactionCount" class="muted"></span>
+                </div>
                 <div id="output" class="table-container"></div>
             </div>
+        </section>
 
-        </div>
-        <!-- Update Tab -->
-        <div id="edit-tab" class="tab-content">
-            <div class="input-row" style="grid-template-columns: 2fr 2fr 1fr 2fr 1fr 1fr 2fr;">
-                <span class="container-item">
-                    <label for="updateBankDropDown">Bank:</label>
-                    <select id="updateBankDropDown">
+        <!-- ============ Transactions / edit ============ -->
+        <section id="edit-tab" class="tab-content" role="tabpanel">
+            <div class="page-head">
+                <div>
+                    <h1>Transactions</h1>
+                    <p class="muted">Find and fix transactions. Changing a category can teach the app a rule for that merchant.</p>
+                </div>
+                <button class="btn btn-secondary filter-toggle" data-toggle-filters="editFilters"
+                    aria-expanded="false">Filters</button>
+            </div>
+
+            <div class="card filter-bar" id="editFilters">
+                <div class="field field-grow">
+                    <label for="updateSearch">Search</label>
+                    <input type="search" id="updateSearch" placeholder="Merchant or description">
+                </div>
+                <div class="field">
+                    <label for="updateMonth">Month</label>
+                    <input type="month" id="updateMonth">
+                </div>
+                <div class="field">
+                    <label for="updateBankDropDown">Card</label>
+                    <select id="updateBankDropDown"></select>
+                </div>
+                <div class="field">
+                    <label for="updateUserDropDown">Card holder</label>
+                    <select id="updateUserDropDown"></select>
+                </div>
+                <div class="field">
+                    <label for="updateCategoryDropDown">Category</label>
+                    <select id="updateCategoryDropDown"></select>
+                </div>
+                <div class="field">
+                    <label for="updateStatus">Type</label>
+                    <select id="updateStatus">
+                        <option value="all">All</option>
+                        <option value="flagged">⚑ Needs review</option>
+                        <option value="purchase">Purchases</option>
+                        <option value="reimbursable">Awaiting reimbursement</option>
+                        <option value="reimbursed">Reimbursed</option>
+                        <option value="payment">Payments &amp; credits</option>
+                        <option value="excluded">Excluded</option>
                     </select>
-                </span>
-                <span class="container-item">
-                    <label for="updateUserDropDown">Card Holder:</label>
-                    <select id="updateUserDropDown">
-                    </select>
-                </span>
-                <span class="container-item">
-                    <label for="updateMonth">Month:</label>
-                    <input type="month" id="updateMonth" name="updateMonth">
-                </span>
-                <span class="container-item">
-                    <label for="updateCategoryDropDown">Category:</label>
-                    <select id="updateCategoryDropDown">
-                    </select>
-                </span>
-                <span class="container-item">
-                    <label for="updateSortByDropDown">Sort by:</label>
+                </div>
+                <div class="field">
+                    <label for="updateSortByDropDown">Sort by</label>
                     <select id="updateSortByDropDown">
                         <option value="Date" selected>Date</option>
                         <option value="Amount">Amount</option>
                         <option value="Category">Category</option>
                     </select>
-                </span>
-                <span class="container-item">
-                    <button onclick="retrieveTransactions()">Retrieve</button>
-                </span>
-                <span class="container-item">
-                    <button onclick="saveJSONToLocalStorage()">Save</button>
-                </span>
+                </div>
+                <div class="field field-action">
+                    <button id="retrieveButton" class="btn btn-secondary">Refresh</button>
+                </div>
             </div>
-            <br>
-            <div class="container-row" style="grid-template-columns: 1fr;">
+
+            <div class="card">
+                <div class="card-head">
+                    <h2>Results</h2>
+                    <span id="editSummary" class="muted"></span>
+                </div>
                 <div id="transactionOutput" class="table-container"></div>
             </div>
+        </section>
+
+        <!-- ============ Settings ============ -->
+        <section id="settings-tab" class="tab-content" role="tabpanel">
+            <div class="page-head">
+                <div>
+                    <h1>Settings</h1>
+                    <p class="muted">Where your data lives, who holds which card, and how each bank's statement is read.</p>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head">
+                    <h2>Where your data is stored</h2>
+                </div>
+                <p class="privacy-note">🔒 Your statements are read inside this browser and saved only on this device.
+                    Nothing is uploaded — the app is not allowed to make network requests.</p>
+                <p><strong>Current location:</strong> <span id="storageLocation"></span></p>
+
+                <div class="storage-options">
+                    <div class="storage-option" id="storageModeBrowser">
+                        <h3>This browser</h3>
+                        <p class="muted">Works on every device, including phones. Stays in this browser profile; clearing
+                            site data removes it, so keep backups.</p>
+                        <button id="storageUseBrowserBtn" class="btn btn-secondary btn-sm">Use this browser</button>
+                    </div>
+                    <div class="storage-option" id="storageModeFile">
+                        <h3>A file you choose</h3>
+                        <p class="muted">Keep the database as a .json file in a folder you pick (for example Documents or
+                            a synced folder). Chrome and Edge on a computer.</p>
+                        <div class="page-actions">
+                            <button id="storageCreateFile" class="btn btn-secondary btn-sm">Create database file…</button>
+                            <button id="storageOpenFile" class="btn btn-secondary btn-sm">Open database file…</button>
+                            <button id="storageReconnectBtn" class="btn btn-primary btn-sm" hidden>Reconnect</button>
+                        </div>
+                        <p id="fsUnsupported" class="muted small" hidden>This browser can't save to a chosen file. Use
+                            browser storage and download backups instead.</p>
+                    </div>
+                </div>
+
+                <div class="settings-grid">
+                    <label class="checkbox">
+                        <input type="checkbox" id="autosaveInput">
+                        Save automatically after every change
+                    </label>
+                    <div>
+                        <span id="persistStatus" class="muted"></span>
+                        <button id="persistButton" class="btn btn-ghost btn-sm" hidden>Protect from automatic cleanup</button>
+                    </div>
+                </div>
+
+                <div class="backup-row">
+                    <div>
+                        <h3>Backups</h3>
+                        <p class="muted">A backup is one .json file with all transactions and settings. Use it to move to
+                            another device or to restore.</p>
+                    </div>
+                    <div class="page-actions">
+                        <button id="backupButton" class="btn btn-secondary">Download backup</button>
+                        <label class="btn btn-secondary file-btn">
+                            Restore backup…
+                            <input type="file" id="restoreInput" accept=".json,application/json">
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="settings-columns">
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Card holders</h2>
+                    </div>
+                    <ul id="holderList" class="chip-list"></ul>
+                    <form id="holderForm" class="inline-form">
+                        <input type="text" id="newHolder" placeholder="Name" aria-label="New card holder name" maxlength="40">
+                        <button type="submit" class="btn btn-secondary">Add holder</button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Cards &amp; accounts</h2>
+                    </div>
+                    <ul id="cardList" class="setting-list"></ul>
+                    <form id="cardForm" class="inline-form card-form">
+                        <input type="text" id="newCardName" placeholder="Card name, e.g. Chase Sapphire"
+                            aria-label="New card name" maxlength="60">
+                        <select id="newCardFormat" aria-label="Statement format"></select>
+                        <select id="newCardHolder" aria-label="Usual card holder"></select>
+                        <button type="submit" class="btn btn-secondary">Add card</button>
+                    </form>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head">
+                    <h2>Statement formats</h2>
+                    <button id="newFormatButton" class="btn btn-secondary btn-sm">New format</button>
+                </div>
+                <p class="muted small">How to read each bank's CSV/Excel export. Built-in formats follow the banks' published
+                    layouts; if your bank changes its file, edit the format or create a new one from a sample file.</p>
+                <ul id="formatList" class="tx-list"></ul>
+            </div>
+
+            <p class="muted small about">Dakhil's Wallet v<span id="appVersion"></span> · works offline · no account, no
+                server, no tracking.</p>
+        </section>
+    </main>
+
+    <!-- Statement format editor -->
+    <div id="formatModal" class="modal" hidden>
+        <div class="modal-backdrop" data-close-format></div>
+        <div class="modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="formatTitle">
+            <form id="formatForm" autocomplete="off">
+                <div class="modal-head">
+                    <h2 id="formatTitle">Statement format</h2>
+                    <button type="button" class="icon-btn" data-close-format aria-label="Close">✕</button>
+                </div>
+                <div class="modal-body">
+                    <datalist id="fmtColumns"></datalist>
+                    <div class="form-grid">
+                        <div class="field span-2">
+                            <label for="fmtName">Format name</label>
+                            <input type="text" id="fmtName" placeholder="e.g. Wells Fargo checking" maxlength="60">
+                        </div>
+                        <div class="field span-2 sample-box">
+                            <label for="fmtSample">Sample statement (optional)</label>
+                            <input type="file" id="fmtSample" accept=".csv,.xlsx,.xls">
+                            <span id="fmtSampleInfo" class="cell-sub wrap"></span>
+                        </div>
+                        <label class="checkbox span-2">
+                            <input type="checkbox" id="fmtHasHeader"> The file has a header row with column names
+                        </label>
+
+                        <div class="field">
+                            <label for="fmt-date">Date column *</label>
+                            <input type="text" id="fmt-date" list="fmtColumns">
+                        </div>
+                        <div class="field">
+                            <label for="fmtDateOrder">Date order</label>
+                            <select id="fmtDateOrder">
+                                <option value="auto">Automatic</option>
+                                <option value="MDY">Month / Day / Year</option>
+                                <option value="DMY">Day / Month / Year</option>
+                            </select>
+                        </div>
+                        <div class="field span-2">
+                            <label for="fmt-description">Description column *</label>
+                            <input type="text" id="fmt-description" list="fmtColumns">
+                        </div>
+                        <div class="field span-2">
+                            <label for="fmtAmountMode">Amounts are in</label>
+                            <select id="fmtAmountMode">
+                                <option value="single">One amount column</option>
+                                <option value="split">Separate debit and credit columns</option>
+                            </select>
+                        </div>
+                        <div id="fmtSingleFields" class="form-grid span-2">
+                            <div class="field">
+                                <label for="fmt-amount">Amount column *</label>
+                                <input type="text" id="fmt-amount" list="fmtColumns">
+                            </div>
+                            <div class="field">
+                                <label for="fmtSign">Purchases appear as</label>
+                                <select id="fmtSign">
+                                    <option value="positive">Positive numbers (e.g. 25.00)</option>
+                                    <option value="negative">Negative numbers (e.g. -25.00)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="fmtSplitFields" class="form-grid span-2">
+                            <div class="field">
+                                <label for="fmt-debit">Debit column (money out) *</label>
+                                <input type="text" id="fmt-debit" list="fmtColumns">
+                            </div>
+                            <div class="field">
+                                <label for="fmt-credit">Credit column (money in) *</label>
+                                <input type="text" id="fmt-credit" list="fmtColumns">
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="fmt-category">Bank category column</label>
+                            <input type="text" id="fmt-category" list="fmtColumns" placeholder="optional">
+                        </div>
+                        <div class="field">
+                            <label for="fmt-merchant">Merchant column</label>
+                            <input type="text" id="fmt-merchant" list="fmtColumns" placeholder="optional">
+                        </div>
+                        <div class="field">
+                            <label for="fmt-holder">Card holder column</label>
+                            <input type="text" id="fmt-holder" list="fmtColumns" placeholder="optional">
+                        </div>
+                        <div class="field span-2">
+                            <label for="fmtSignature">Recognize files that have these columns (comma separated)</label>
+                            <input type="text" id="fmtSignature" placeholder="Leave empty to use the columns chosen above">
+                        </div>
+                    </div>
+                    <h3 class="preview-title">Preview</h3>
+                    <div id="fmtPreview" class="table-container"></div>
+                </div>
+                <div class="modal-foot">
+                    <button type="button" class="btn btn-secondary" data-close-format>Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save format</button>
+                </div>
+            </form>
         </div>
-
-
     </div>
-    <script src="script.js"></script>
+
+    <!-- Edit modal -->
+    <div id="editModal" class="modal" hidden>
+        <div class="modal-backdrop" data-close-modal></div>
+        <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="editTitle">
+            <form id="editForm">
+                <div class="modal-head">
+                    <h2 id="editTitle">Edit transaction</h2>
+                    <button type="button" class="icon-btn" data-close-modal aria-label="Close">✕</button>
+                </div>
+                <div class="modal-body form-grid">
+                    <div id="editFlag" class="flag-note span-2" hidden></div>
+                    <div class="field">
+                        <label for="editDate">Date</label>
+                        <input type="text" id="editDate" disabled>
+                    </div>
+                    <div class="field">
+                        <label for="editCard">Card / file</label>
+                        <input type="text" id="editCard" disabled>
+                    </div>
+                    <div class="field span-2">
+                        <label for="editDescription">Description</label>
+                        <textarea id="editDescription" rows="2"></textarea>
+                    </div>
+                    <div class="field">
+                        <label for="editMerchant">Merchant</label>
+                        <input type="text" id="editMerchant">
+                    </div>
+                    <div class="field">
+                        <label for="editAmount">Amount</label>
+                        <input type="number" id="editAmount" step="0.01" required>
+                    </div>
+                    <div class="field">
+                        <label for="editCategory">Category</label>
+                        <select id="editCategory"></select>
+                    </div>
+                    <div class="field">
+                        <label for="editSubCategory">Sub category</label>
+                        <input type="text" id="editSubCategory">
+                    </div>
+                    <div class="field">
+                        <label for="editHolder">Card holder</label>
+                        <select id="editHolder"></select>
+                    </div>
+                    <div class="field">
+                        <label for="editReimbursement">Reimbursement</label>
+                        <select id="editReimbursement">
+                            <option value="">Not reimbursable</option>
+                            <option value="pending">Awaiting reimbursement</option>
+                            <option value="reimbursed">Reimbursed</option>
+                        </select>
+                    </div>
+                    <label class="checkbox span-2">
+                        <input type="checkbox" id="editRemember">
+                        Apply this category to every transaction from this merchant, now and in future imports
+                    </label>
+                </div>
+                <div class="modal-foot">
+                    <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+
 </body>
 
 </html>
