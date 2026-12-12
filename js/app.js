@@ -10,7 +10,7 @@
  * js/settings.js
  * ===================================================================== */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const TAB_KEY = 'activeTab';
 
 const DEFAULT_SETTINGS = {
@@ -182,9 +182,13 @@ function sumBy(rows, keyFn) {
     return out;
 }
 
-/** Counts toward spending: not a payment, not excluded, not already reimbursed. */
+/**
+ * Counts toward spending: not a payment, not excluded and not reimbursable.
+ * Costs that are awaiting reimbursement or already reimbursed are someone
+ * else's money, so they stay out of every chart, total and monthly average.
+ */
 function isSpending(row) {
-    return row.Category !== PAYMENTS && row.Category !== EXCLUDE && row.Reimbursement !== REIMB_DONE;
+    return row.Category !== PAYMENTS && row.Category !== EXCLUDE && !row.Reimbursement;
 }
 
 /** What kind of transaction this is, for display and filtering. */
@@ -452,6 +456,12 @@ function storageLabel() {
     return LocalDB.meta.mode === 'file' ? LocalDB.meta.fileName : 'this browser';
 }
 
+function renderFileCopyBanner() {
+    const show = LocalDB.meta.mode === 'copy' && !LocalDB.meta.fileSynced;
+    $id('fileCopyBanner').hidden = !show;
+    if (show) $id('fileCopyBannerFile').textContent = LocalDB.meta.fileName;
+}
+
 async function saveDatabase({ interactive = false, quiet = false } = {}) {
     clearTimeout(saveTimer);
     try {
@@ -464,6 +474,7 @@ async function saveDatabase({ interactive = false, quiet = false } = {}) {
         toast(`Save failed: ${err.message || err}`, 'error');
     }
     renderStorageBanner();
+    if (LocalDB.meta.mode === 'copy') renderStorageSettings();
 }
 
 /** Mark unsaved changes; with autosave on, save shortly after the last change. */
@@ -502,6 +513,7 @@ async function loadDatabase() {
 }
 
 function renderStorageBanner() {
+    renderFileCopyBanner();
     $id('storageBanner').hidden = !LocalDB.needsReconnect;
     $id('storageBannerFile').textContent = LocalDB.meta.fileName || 'your database file';
 }
@@ -879,6 +891,7 @@ function summary() {
         (f.category === 'all' || item.Category === f.category));
 
     computeFlags();
+    syncRangePills();
     $id('dashboardEmpty').hidden = jsonData.length > 0;
     summaryFiles();
     updateTiles();
@@ -902,6 +915,8 @@ function updateTiles() {
     const spending = jsonData.filter(isSpending);
     const payments = jsonData.filter(r => r.Category === PAYMENTS);
     const excluded = jsonData.filter(r => r.Category === EXCLUDE);
+    const reimbursable = jsonData.filter(r => r.Reimbursement && r.Category !== PAYMENTS);
+    const totalReimb = reimbursable.reduce((a, r) => a + r.Amount, 0);
     const totalCost = spending.reduce((a, r) => a + r.Amount, 0);
     const totalPayments = -payments.reduce((a, r) => a + r.Amount, 0);
     const totalExcluded = excluded.reduce((a, r) => a + r.Amount, 0);
@@ -909,7 +924,8 @@ function updateTiles() {
     const perMonth = v => (nMonths ? v / nMonths : NaN);
 
     $id('total-cost').textContent = money(totalCost);
-    $id('total-cost-sub').textContent = `${spending.length.toLocaleString()} purchases` + (totalExcluded ? ` · ${money(totalExcluded)} excluded` : '');
+    $id('total-cost-sub').textContent = `${spending.length.toLocaleString()} purchases` + (totalExcluded ? ` · ${money(totalExcluded)} excluded` : '')
+        + (totalReimb ? ` · ${money(totalReimb)} reimbursable not counted` : '');
     $id('monthly-cost').textContent = money(perMonth(totalCost));
     $id('monthly-cost-sub').textContent = nMonths ? `Average over ${nMonths} month${nMonths > 1 ? 's' : ''}` : 'No data in range';
     $id('total-payment').textContent = money(totalPayments);
@@ -937,7 +953,149 @@ function destroyChart(name) {
     }
 }
 
-const moneyTick = v => currencyFmt0.format(v);
+const currencyCompact = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
+const moneyTick = v => currencyCompact.format(v);
+
+/* ---------------------------------------------------------------------
+ * Themes. The palettes are the same hues stepped for each surface
+ * (validated for colour-blind separation and 3:1 contrast on the dark
+ * surface). Charts read their ink from chartInk() when they are drawn.
+ * ------------------------------------------------------------------- */
+const THEME_KEY = 'dakhil-theme';
+const CATEGORY_COLORS_LIGHT = { ...CATEGORY_COLORS };
+const SERIES_COLORS_LIGHT = [...SERIES_COLORS];
+const CATEGORY_COLORS_DARK = {
+    'groceries': '#338ced',
+    'food & drink': '#e76624',
+    'shopping': '#00a888',
+    'travel': '#d28e05',
+    'bills': '#e24d8b',
+    'health & wellness': '#0aac23',
+    'pet': '#9887ef',
+    'other': '#8a8a8a',
+    'payments and credits': '#eb6263',
+    'exclude': '#5c5c5c',
+};
+const SERIES_COLORS_DARK = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+
+function isDarkTheme() {
+    return document.documentElement.dataset.theme === 'dark';
+}
+
+function themePreference() {
+    try {
+        return localStorage.getItem(THEME_KEY) || 'system';
+    } catch {
+        return 'system';
+    }
+}
+
+function chartInk() {
+    return isDarkTheme()
+        ? { text: '#9c9c9c', strong: '#efefef', grid: '#232323', baseline: '#4a4a4a', surface: '#141414', tipBg: '#1f1f1f', tipBorder: '#333333', accent: '#00c805', bad: '#ff5a4d', muted: '#7a7a7a', neutral: '#4a4a4a' }
+        : { text: '#666666', strong: '#191919', grid: '#eeeeee', baseline: '#b5b5b5', surface: '#ffffff', tipBg: '#ffffff', tipBorder: '#e5e5e5', accent: '#00a807', bad: '#dc3c3d', muted: '#9e9e9e', neutral: '#cfcfcf' };
+}
+
+/** Apply a theme preference ('system' | 'light' | 'dark') and redraw. */
+function applyTheme(pref = themePreference(), { redraw = true } = {}) {
+    const dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#000000' : '#0b0b0b');
+    Object.assign(CATEGORY_COLORS, dark ? CATEGORY_COLORS_DARK : CATEGORY_COLORS_LIGHT);
+    SERIES_COLORS.splice(0, SERIES_COLORS.length, ...(dark ? SERIES_COLORS_DARK : SERIES_COLORS_LIGHT));
+    if ($id('themeSelect')) $id('themeSelect').value = pref;
+    applyChartDefaults();
+    if (redraw) renderEverything();
+}
+
+function setThemePreference(pref) {
+    try {
+        localStorage.setItem(THEME_KEY, pref); // display preference only
+    } catch { /* private mode: still switch for this visit */ }
+    applyTheme(pref);
+}
+
+function applyChartDefaults() {
+    const ink = chartInk();
+    const d = Chart.defaults;
+    d.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    d.font.size = 12;
+    d.color = ink.text;
+    d.borderColor = ink.grid;
+    d.animation.duration = 450;
+    d.scale.grid.color = ink.grid;
+    d.scale.grid.drawTicks = false;
+    d.scale.border.display = false;
+    d.scale.ticks.padding = 8;
+    d.elements.line.borderWidth = 2;
+    d.elements.line.borderCapStyle = 'round';
+    d.elements.line.borderJoinStyle = 'round';
+    d.elements.point.radius = 0;
+    d.elements.point.hoverRadius = 6;
+    d.elements.point.hoverBorderWidth = 3;
+    d.elements.point.borderColor = ink.surface;
+    d.elements.bar.borderRadius = 4;
+    d.elements.arc.borderColor = ink.surface;
+    const tip = d.plugins.tooltip;
+    Object.assign(tip, {
+        backgroundColor: ink.tipBg,
+        titleColor: ink.strong,
+        bodyColor: ink.strong,
+        footerColor: ink.text,
+        borderColor: ink.tipBorder,
+        borderWidth: 1,
+        padding: 10,
+        cornerRadius: 8,
+        caretSize: 0,
+        boxPadding: 4,
+        usePointStyle: true,
+    });
+    tip.titleFont = { weight: '600' };
+    Object.assign(d.plugins.legend.labels, { usePointStyle: true, pointStyle: 'circle', boxWidth: 8, boxHeight: 8, padding: 16, color: ink.text });
+}
+
+/** Vertical crosshair that follows the hovered point on line charts. */
+const crosshairPlugin = {
+    id: 'crosshair',
+    afterDatasetsDraw(chart) {
+        if (chart.config.type !== 'line') return;
+        const active = chart.tooltip && chart.tooltip.getActiveElements();
+        if (!active || !active.length) return;
+        const x = active[0].element.x;
+        const { top, bottom } = chart.chartArea;
+        const ctx = chart.ctx;
+        ctx.save();
+        ctx.strokeStyle = chartInk().baseline;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bottom);
+        ctx.stroke();
+        ctx.restore();
+    },
+};
+
+/** Area fill that fades from the line colour to transparent. */
+function fadeFill(color, alpha = 0.26) {
+    return ({ chart }) => {
+        const area = chart.chartArea;
+        if (!area) return 'transparent';
+        const g = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+        g.addColorStop(0, hexToRgba(color, alpha));
+        g.addColorStop(1, hexToRgba(color, 0));
+        return g;
+    };
+}
+
+/** Value axis on the right, light grid, no axis lines (trading-app look). */
+function valueAxis(extra = {}) {
+    return { position: 'right', beginAtZero: true, grid: { color: chartInk().grid }, ticks: { maxTicksLimit: 5, callback: moneyTick }, ...extra };
+}
+
+function categoryAxis(extra = {}) {
+    return { grid: { display: false }, ticks: { maxRotation: 0, autoSkipPadding: 16 }, ...extra };
+}
 
 function baseOptions(extra = {}) {
     return {
@@ -945,11 +1103,50 @@ function baseOptions(extra = {}) {
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
-            legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8, padding: 16 } },
-            tooltip: { callbacks: { label: ctx => `${ctx.dataset.label || ctx.label}: ${money(ctx.parsed.y ?? ctx.parsed)}` } },
+            legend: { position: 'bottom', align: 'start' },
+            tooltip: { callbacks: { label: ctx => ` ${ctx.dataset.label || ctx.label}: ${money(ctx.parsed.y ?? ctx.parsed)}` } },
         },
         ...extra,
     };
+}
+
+/* ---------------------------------------------------------------------
+ * Hero chart: the big number follows the month under the pointer.
+ * ------------------------------------------------------------------- */
+let hero = { keys: [], spend: [], avg: 0, defaultIndex: -1 };
+
+function renderHero(index = hero.defaultIndex) {
+    const value = $id('heroValue');
+    const change = $id('heroChange');
+    if (index < 0 || !hero.keys.length) {
+        $id('heroLabel').textContent = 'Spending';
+        value.textContent = money(0);
+        change.textContent = 'No spending in this period';
+        change.className = 'hero-change';
+        return;
+    }
+    const month = hero.keys[index];
+    const current = hero.spend[index];
+    const thisMonth = toISODate(new Date()).slice(0, 7);
+    $id('heroLabel').textContent = `Spending in ${formatMonth(month)}${month.startsWith(thisMonth) ? ' so far' : ''}`;
+    value.textContent = money(current);
+    if (index === 0) {
+        change.textContent = `${money(hero.avg)} average per month in this period`;
+        change.className = 'hero-change';
+        return;
+    }
+    const prev = hero.spend[index - 1];
+    const diff = current - prev;
+    const pct = prev ? ` (${Math.abs((diff / prev) * 100).toFixed(1)}%)` : '';
+    const arrow = diff > 0 ? '▲' : diff < 0 ? '▼' : '';
+    // Spending more than last month is bad (red), less is good (green).
+    change.className = `hero-change ${diff > 0 ? 'bad' : diff < 0 ? 'good' : ''}`;
+    change.innerHTML = `${arrow} ${escapeHtml(money(Math.abs(diff)))}${pct} <span class="muted">vs. ${escapeHtml(formatMonth(hero.keys[index - 1]))}</span>`;
+}
+
+function syncRangePills() {
+    const preset = $id('rangePreset').value;
+    document.querySelectorAll('.range-pill').forEach(p => p.classList.toggle('active', p.dataset.range === preset));
 }
 
 function summaryCharts() {
@@ -971,19 +1168,44 @@ function summaryCharts() {
     const labels = monthKeys.map(formatMonth);
 
     // --- Monthly spending vs payments ---
+    const ink = chartInk();
     const spendByMonth = sumBy(spending, r => r.Month);
     const payByMonth = sumBy(payments, r => r.Month);
+    const spendSeries = monthKeys.map(m => Math.round((spendByMonth.get(m) || 0) * 100) / 100);
+    const avg = nMonths ? spendSeries.reduce((a, v) => a + v, 0) / nMonths : 0;
+    hero = { keys: monthKeys, spend: spendSeries, avg, defaultIndex: monthKeys.length - 1 };
+    renderHero();
+    $id('heroLegend').innerHTML = `
+        <span style="--key:${ink.accent}">Spending</span>
+        <span class="dashed" style="--key:${ink.muted}">Payments</span>
+        <span class="dotted" style="--key:${ink.baseline}">Average</span>`;
+    const single = monthKeys.length < 2; // one month: show points, a line needs two
     destroyChart('monthly');
     charts.monthly = new Chart($id('monthlyExpenseChart'), {
         type: 'line',
         data: {
             labels,
             datasets: [
-                { label: 'Spending', data: monthKeys.map(m => spendByMonth.get(m) || 0), borderColor: SERIES_COLORS[0], backgroundColor: hexToRgba(SERIES_COLORS[0], 0.08), fill: true, tension: 0.3, borderWidth: 2, pointRadius: 4, pointHoverRadius: 6 },
-                { label: 'Payments', data: monthKeys.map(m => -(payByMonth.get(m) || 0)), borderColor: SERIES_COLORS[1], backgroundColor: SERIES_COLORS[1], fill: false, tension: 0.3, borderWidth: 2, pointRadius: 4, pointHoverRadius: 6 },
+                { label: 'Spending', data: spendSeries, borderColor: ink.accent, backgroundColor: fadeFill(ink.accent), fill: 'origin', cubicInterpolationMode: 'monotone', borderWidth: 2.5, pointRadius: single ? 5 : 0, pointBackgroundColor: ink.accent, pointHoverBackgroundColor: ink.accent, order: 1 },
+                { label: 'Payments', data: monthKeys.map(m => -(payByMonth.get(m) || 0)), borderColor: ink.muted, backgroundColor: ink.muted, borderDash: [6, 4], borderWidth: 1.5, cubicInterpolationMode: 'monotone', pointRadius: single ? 4 : 0, pointHoverBackgroundColor: ink.muted, order: 2 },
+                { label: 'Monthly average', data: monthKeys.map(() => Math.round(avg * 100) / 100), borderColor: ink.baseline, backgroundColor: ink.baseline, borderDash: [1, 4], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0, order: 3 },
             ],
         },
-        options: baseOptions({ scales: { x: { grid: { display: false } }, y: { ticks: { callback: moneyTick } } } }),
+        options: baseOptions({
+            layout: { padding: { top: 8 } },
+            plugins: {
+                legend: { display: false }, // drawn in the card header instead
+                tooltip: {
+                    filter: item => item.datasetIndex !== 2,
+                    callbacks: { label: ctx => ` ${ctx.dataset.label}: ${money(ctx.parsed.y)}` },
+                },
+            },
+            scales: { x: categoryAxis({ ticks: { maxRotation: 0, autoSkipPadding: 24 } }), y: valueAxis() },
+            onHover: (event, elements, chart) => {
+                const hit = chart.getElementsAtEventForMode(event, 'index', { intersect: false }, false);
+                renderHero(hit.length ? hit[0].index : hero.defaultIndex);
+            },
+        }),
     });
 
     // --- Monthly spending by category (stacked) ---
@@ -998,14 +1220,15 @@ function summaryCharts() {
                 label: c,
                 data: monthKeys.map(m => Math.round((byCatMonth.get(`${c}|${m}`) || 0) * 100) / 100),
                 backgroundColor: CATEGORY_COLORS[c],
-                borderColor: '#ffffff',
+                borderColor: chartInk().surface,
                 borderWidth: { top: 2 },
+                borderRadius: 0,
                 borderSkipped: false,
-                maxBarThickness: 48,
+                maxBarThickness: 40,
             })),
         },
         options: baseOptions({
-            scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { callback: moneyTick } } },
+            scales: { x: categoryAxis({ stacked: true }), y: valueAxis({ stacked: true }) },
         }),
     });
 
@@ -1021,17 +1244,18 @@ function summaryCharts() {
                 datasets: [{
                     data: entries.map(([, v]) => (nMonths ? v / nMonths : 0)),
                     backgroundColor: entries.map(([k]) => colorOf(k)),
-                    borderColor: '#ffffff',
+                    borderColor: chartInk().surface,
                     borderWidth: 2,
+                    borderRadius: 3,
                     hoverOffset: 6,
                 }],
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                cutout: '62%',
+                cutout: '72%',
                 plugins: {
-                    legend: { position: MOBILE_QUERY.matches ? 'bottom' : 'right', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8 } },
+                    legend: { position: MOBILE_QUERY.matches ? 'bottom' : 'right' },
                     tooltip: {
                         callbacks: {
                             label: ctx => `${ctx.label}: ${money(ctx.parsed)}/mo (${total ? ((entries[ctx.dataIndex][1] / total) * 100).toFixed(1) : 0}%)`,
@@ -1049,7 +1273,7 @@ function summaryCategory(rows) {
     const category = $id('categoryDropDownForChart').value;
     const color = CATEGORY_COLORS[category] || CATEGORY_COLORS.other;
     const nMonths = monthsSpanned(rows);
-    const expenses = rows.filter(r => r.Category === category);
+    const expenses = rows.filter(r => r.Category === category && isSpending(r));
 
     const bySub = [...sumBy(expenses, r => r['Sub Category'] || 'uncategorized').entries()]
         .sort((a, b) => b[1] - a[1]);
@@ -1064,8 +1288,8 @@ function summaryCategory(rows) {
                 label: 'Avg per month',
                 data: bySub.map(([, v]) => (nMonths ? v / nMonths : 0)),
                 backgroundColor: color,
-                borderRadius: 4,
-                maxBarThickness: 22,
+                borderSkipped: 'start',
+                maxBarThickness: 18,
             }],
         },
         options: {
@@ -1076,7 +1300,7 @@ function summaryCategory(rows) {
                 legend: { display: false },
                 tooltip: { callbacks: { label: ctx => `${money(ctx.parsed.x)}/mo (${total ? ((bySub[ctx.dataIndex][1] / total) * 100).toFixed(1) : 0}%)` } },
             },
-            scales: { x: { ticks: { callback: moneyTick } }, y: { grid: { display: false } } },
+            scales: { x: { grid: { color: chartInk().grid }, ticks: { maxTicksLimit: 5, callback: moneyTick } }, y: { grid: { display: false } } },
         },
     });
 
@@ -1097,7 +1321,7 @@ function summaryCategory(rows) {
     const rank = new Map(merchants.map(([name], i) => [name, i]));
     container.innerHTML = [...merchants]
         .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([name, v]) => `<span class="cloud-word" style="font-size:${sizeOf(v).toFixed(1)}px;color:${rank.get(name) < 5 ? color : '#666666'}"
+        .map(([name, v]) => `<span class="cloud-word" style="font-size:${sizeOf(v).toFixed(1)}px;color:${rank.get(name) < 5 ? color : 'var(--cloud-muted)'}"
             title="${escapeHtml(name)}: ${escapeHtml(money(v))}">${escapeHtml(name)}</span>`)
         .join(' ');
 }
@@ -1149,7 +1373,6 @@ function findRecurringExpenses(rows) {
 /* =====================================================================
  * More dashboard charts
  * ===================================================================== */
-const STATUS_CRITICAL = '#dc3c3d';
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 function insightCharts() {
@@ -1168,16 +1391,16 @@ function insightCharts() {
         type: 'scatter',
         data: {
             datasets: [
-                { label: 'Purchases', data: series.normal, backgroundColor: hexToRgba(SERIES_COLORS[0], 0.45), pointRadius: 4, pointHoverRadius: 6 },
-                { label: 'Flagged', data: series.flagged, backgroundColor: STATUS_CRITICAL, borderColor: '#fff', borderWidth: 2, pointRadius: 7, pointHoverRadius: 9, pointStyle: 'triangle' },
-                { label: 'Reimbursable / reimbursed', data: series.reimb, backgroundColor: SERIES_COLORS[2], borderColor: '#fff', borderWidth: 2, pointRadius: 6, pointHoverRadius: 8, pointStyle: 'rectRounded' },
+                { label: 'Purchases', data: series.normal, backgroundColor: hexToRgba(chartInk().accent, 0.5), borderColor: chartInk().surface, borderWidth: 1, pointRadius: 4, pointHoverRadius: 6 },
+                { label: 'Flagged', data: series.flagged, backgroundColor: chartInk().bad, borderColor: chartInk().surface, borderWidth: 2, pointRadius: 7, pointHoverRadius: 9, pointStyle: 'triangle' },
+                { label: 'Reimbursable / reimbursed', data: series.reimb, backgroundColor: SERIES_COLORS[0], borderColor: chartInk().surface, borderWidth: 2, pointRadius: 6, pointHoverRadius: 8, pointStyle: 'rectRounded' },
             ],
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8, padding: 16 } },
+                legend: { position: 'bottom', align: 'start' },
                 tooltip: {
                     callbacks: {
                         label: ctx => {
@@ -1189,8 +1412,8 @@ function insightCharts() {
                 },
             },
             scales: {
-                x: { type: 'linear', grid: { display: false }, ticks: { maxTicksLimit: 8, callback: v => new Date(v).toLocaleString('en-US', { month: 'short', year: '2-digit' }) } },
-                y: { ticks: { callback: moneyTick } },
+                x: { type: 'linear', grid: { display: false }, ticks: { maxTicksLimit: 8, maxRotation: 0, callback: v => new Date(v).toLocaleString('en-US', { month: 'short', year: '2-digit' }) } },
+                y: valueAxis(),
             },
             onClick: (_, elements) => {
                 if (!elements.length) return;
@@ -1209,14 +1432,14 @@ function insightCharts() {
         type: 'bar',
         data: {
             labels: merchants.map(([k]) => k),
-            datasets: [{ label: 'Total', data: merchants.map(([, v]) => v), backgroundColor: SERIES_COLORS[0], borderRadius: 4, maxBarThickness: 20 }],
+            datasets: [{ label: 'Total', data: merchants.map(([, v]) => v), backgroundColor: chartInk().accent, borderSkipped: 'start', maxBarThickness: 16 }],
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             indexAxis: 'y',
-            plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => money(ctx.parsed.x) } } },
-            scales: { x: { ticks: { callback: moneyTick } }, y: { grid: { display: false } } },
+            plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => ` ${money(ctx.parsed.x)}` } } },
+            scales: { x: { grid: { color: chartInk().grid }, ticks: { maxTicksLimit: 5, callback: moneyTick } }, y: { grid: { display: false } } },
         },
     });
 
@@ -1234,13 +1457,13 @@ function insightCharts() {
         type: 'bar',
         data: {
             labels: WEEKDAYS,
-            datasets: [{ label: 'Avg per day', data: totals.map((t, i) => (dayCounts[i] ? t / dayCounts[i] : 0)), backgroundColor: SERIES_COLORS[0], borderRadius: 4, maxBarThickness: 36 }],
+            datasets: [{ label: 'Avg per day', data: totals.map((t, i) => (dayCounts[i] ? t / dayCounts[i] : 0)), backgroundColor: chartInk().accent, borderSkipped: 'start', maxBarThickness: 32 }],
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => `${money(ctx.parsed.y)} avg per ${WEEKDAYS[ctx.dataIndex]}` } } },
-            scales: { x: { grid: { display: false } }, y: { ticks: { callback: moneyTick } } },
+            plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => ` ${money(ctx.parsed.y)} avg per ${WEEKDAYS[ctx.dataIndex]}` } } },
+            scales: { x: categoryAxis(), y: valueAxis() },
         },
     });
 
@@ -1266,14 +1489,14 @@ function insightCharts() {
         data: {
             labels: Array.from({ length: 31 }, (_, i) => i + 1),
             datasets: [
-                { label: latest ? formatMonth(latest) : 'Latest', data: cumulative(latest), borderColor: SERIES_COLORS[0], backgroundColor: SERIES_COLORS[0], borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, tension: 0.2 },
-                { label: previous ? formatMonth(previous) : 'Previous', data: cumulative(previous), borderColor: '#9e9e9e', backgroundColor: '#9e9e9e', borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, tension: 0.2 },
+                { label: latest ? formatMonth(latest) : 'Latest', data: cumulative(latest), borderColor: chartInk().accent, backgroundColor: fadeFill(chartInk().accent, 0.2), pointBackgroundColor: chartInk().accent, fill: 'origin', borderWidth: 2.5, tension: 0.2 },
+                { label: previous ? formatMonth(previous) : 'Previous', data: cumulative(previous), borderColor: chartInk().muted, backgroundColor: chartInk().muted, borderDash: [6, 4], borderWidth: 1.5, tension: 0.2 },
             ],
         },
         options: baseOptions({
             scales: {
-                x: { grid: { display: false }, title: { display: true, text: 'Day of month' }, ticks: { maxTicksLimit: 8 } },
-                y: { ticks: { callback: moneyTick } },
+                x: categoryAxis({ title: { display: true, text: 'Day of month' }, ticks: { maxTicksLimit: 8, maxRotation: 0 } }),
+                y: valueAxis(),
             },
         }),
     });
@@ -1289,18 +1512,18 @@ function insightCharts() {
         data: {
             labels: cats,
             datasets: [
-                { label: latest ? formatMonth(latest) : 'Latest', data: cats.map(c => latestByCat.get(c) || 0), backgroundColor: SERIES_COLORS[0], borderRadius: 4, maxBarThickness: 18 },
-                { label: 'Avg of earlier months', data: cats.map(c => (priorMonths ? (priorByCat.get(c) || 0) / priorMonths : 0)), backgroundColor: '#c2c2c2', borderRadius: 4, maxBarThickness: 18 },
+                { label: latest ? formatMonth(latest) : 'Latest', data: cats.map(c => latestByCat.get(c) || 0), backgroundColor: chartInk().accent, borderSkipped: 'start', maxBarThickness: 14 },
+                { label: 'Avg of earlier months', data: cats.map(c => (priorMonths ? (priorByCat.get(c) || 0) / priorMonths : 0)), backgroundColor: chartInk().neutral, borderSkipped: 'start', maxBarThickness: 14 },
             ],
         },
         options: baseOptions({
             indexAxis: 'y',
             interaction: { mode: 'index', axis: 'y', intersect: false },
             plugins: {
-                legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8, padding: 16 } },
-                tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${money(ctx.parsed.x)}` } },
+                legend: { position: 'bottom', align: 'start' },
+                tooltip: { callbacks: { label: ctx => ` ${ctx.dataset.label}: ${money(ctx.parsed.x)}` } },
             },
-            scales: { x: { ticks: { callback: moneyTick } }, y: { grid: { display: false } } },
+            scales: { x: { grid: { color: chartInk().grid }, ticks: { maxTicksLimit: 5, callback: moneyTick } }, y: { grid: { display: false } } },
         }),
     });
 }
@@ -1413,7 +1636,7 @@ function onReviewAction(index, action) {
     const name = row.Merchant || row.Description;
     const messages = {
         purchase: `${name} marked as reviewed.`,
-        pending: `${name} is awaiting reimbursement.`,
+        pending: `${name} is awaiting reimbursement and no longer counts as spending.`,
         reimbursed: `${name} marked as reimbursed and removed from spending.`,
         payment: `${name} moved to payments & credits.`,
         exclude: `${name} excluded from totals.`,
@@ -1615,9 +1838,13 @@ function registerServiceWorker() {
 }
 
 async function init() {
-    Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    Chart.defaults.color = '#666666';
-    Chart.defaults.borderColor = '#e7e7e7';
+    Chart.register(crosshairPlugin);
+    applyTheme(themePreference(), { redraw: false });
+    $id('themeToggle').addEventListener('click', () => setThemePreference(isDarkTheme() ? 'light' : 'dark'));
+    $id('themeSelect').addEventListener('change', e => setThemePreference(e.target.value));
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        if (themePreference() === 'system') applyTheme('system');
+    });
 
     // Static dropdowns
     fillSelect('summaryCategory', CATEGORY_LIST, { all: true });
@@ -1638,6 +1865,12 @@ async function init() {
 
     // Dashboard
     $id('rangePreset').addEventListener('change', e => { setDateRange(e.target.value); summary(); });
+    document.querySelectorAll('.range-pill').forEach(pill => pill.addEventListener('click', () => {
+        $id('rangePreset').value = pill.dataset.range;
+        setDateRange(pill.dataset.range);
+        summary();
+    }));
+    $id('monthlyExpenseChart').addEventListener('mouseleave', () => renderHero());
     ['startDate', 'endDate'].forEach(id => $id(id).addEventListener('change', () => { $id('rangePreset').value = 'custom'; }));
     $id('filterButton').addEventListener('click', summary);
     ['summaryCategory', 'summaryCard', 'summaryCardHolder'].forEach(id => $id(id).addEventListener('change', summary));

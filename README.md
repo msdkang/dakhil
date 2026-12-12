@@ -4,7 +4,7 @@ A private, serverless app for tracking personal spending. Import credit card and
 
 **Your statements never leave your device.** There is no backend. The app is a set of static files, and everything you import is stored in your own browser or in a file you choose.
 
-Version: **1.0.0**
+Version: **1.1.0**
 
 ## Where your data is stored
 
@@ -13,14 +13,22 @@ You pick the location in **Settings → Where your data is stored**.
 | Option | Where | Browsers |
 |---|---|---|
 | Browser storage (default) | IndexedDB in this browser profile on this device | All modern browsers, including iPhone and Android |
-| Database file | A `.json` file you choose, for example in Documents or a synced folder | Chrome and Edge on desktop (File System Access API) |
+| Database file | A `.json` file you choose, for example in Documents or a synced folder. Changes are written straight into the file | Chrome and Edge on desktop (File System Access API) |
+| Database file on a phone | Open a `.json` database file from Files, iCloud Drive, Google Drive or Downloads. The app works on a copy in the browser, and **Save to file** sends the updated file to the share sheet (Save to Files, Drive…) or downloads it | Phones, Safari, Firefox (any browser without the File System Access API) |
 | Backup / restore | A `.json` file you download and later restore | All browsers |
 
 Notes:
 - Browser storage can be cleared by the browser when space runs low. Use **Ask the browser to keep data** in Settings, and download a backup from time to time.
+- Phones can't write back to a file they opened, so after a change the app shows a reminder until you tap **Save to file**.
 - With a database file, the browser asks for permission again after a restart. Click **Reconnect** in the banner when it appears.
 - When autosave is on, changes are saved about a second after you make them.
 - Data from older versions, which was kept in `localStorage`, is moved to the new storage the first time the app opens.
+
+## Dashboard
+
+- The main chart shows spending per month with payments and the monthly average. Hover over or tap a month to see its total and the change from the month before. The 3M, 6M, 1Y, YTD and ALL buttons change the period.
+- Purchases marked as reimbursable, whether still awaiting payment or already reimbursed, are left out of every chart, total and monthly average. They appear on the Review page.
+- **Light and dark themes**: use the button in the header, or choose Light, Dark or "Same as this device" in Settings.
 
 ## Settings
 
