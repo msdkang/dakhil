@@ -10,7 +10,7 @@
  * js/settings.js
  * ===================================================================== */
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const TAB_KEY = 'activeTab';
 
 const DEFAULT_SETTINGS = {
@@ -19,11 +19,54 @@ const DEFAULT_SETTINGS = {
     sensitivity: 3.5,      // robust z-score cut-off for "unusual for its category"
     minOutlier: 75,        // never call something under this an outlier
     autosave: true,        // save to the local database after every change
+    region: 'us',          // regional household-spending baseline (see BASELINES)
+    cashflow: { income: 0, housing: 0, loans: 0, bills: 0, otherCash: 0 }, // monthly, paid outside the cards
 };
 
 /* Reimbursement status stored on a row as row.Reimbursement */
 const REIMB_PENDING = 'pending';
 const REIMB_DONE = 'reimbursed';
+const REIMB_PARTIAL = 'partial'; // others paid back row.ReimbPct % of it (e.g. a shared dinner)
+
+/* Spending lines that don't come from card statements (entered on the dashboard). */
+const HOUSING = 'housing';
+const LOANS = 'loans';
+const OTHER_CASH = 'other cash';
+const CASH_CATEGORIES = [HOUSING, LOANS, OTHER_CASH]; // cash-paid bills count as "bills"
+// Validated together with the category palette (stack order: housing, loans, other cash, then categories).
+const CASH_COLORS_LIGHT = { [HOUSING]: '#3560a8', [LOANS]: '#9a4a12', [OTHER_CASH]: '#5f6b7a' };
+const CASH_COLORS_DARK = { [HOUSING]: '#5b86d6', [LOANS]: '#c8662a', [OTHER_CASH]: '#98a2b0' };
+let CASH_COLORS = { ...CASH_COLORS_LIGHT };
+
+/*
+ * Average household spending shares by US Census region, % of spending.
+ * Source: U.S. Bureau of Labor Statistics, Consumer Expenditure Survey 2022,
+ * Table 1800 "Region of residence". Personal insurance & pensions (payroll
+ * deductions) are left out, the rest is grouped into this app's categories:
+ *   housing = shelter (rent, owned-home costs incl. mortgage interest, not hotels)
+ *   groceries = food at home + housekeeping supplies
+ *   food & drink = food away from home + alcohol
+ *   bills = utilities & phone + audio/video services + vehicle insurance
+ *   travel = gas, car maintenance, public transport, hotels, vehicle rental/licences
+ *   loans = vehicle purchases & finance charges
+ *   shopping = apparel, furnishings, personal care, toys & hobbies, reading
+ *   health & wellness = healthcare incl. insurance;  pet = pets
+ *   other cash = household services (e.g. childcare) + education
+ *   other = everything else (entertainment fees, gifts, tobacco, misc.)
+ * monthly = average monthly spending on these items; income = after-tax income / 12.
+ */
+const BASELINES = {
+    us:        { label: 'U.S. average', monthly: 5351, income: 6933, shares: { housing: 20.6, groceries: 10.1, 'food & drink': 6.6, bills: 11.1, travel: 11.4, loans: 7.5, shopping: 9.0, 'health & wellness': 9.1, pet: 1.1, 'other cash': 4.9, other: 8.6 } },
+    northeast: { label: 'Northeast',    monthly: 5815, income: 7823, shares: { housing: 22.3, groceries: 10.2, 'food & drink': 6.6, bills: 10.7, travel: 11.2, loans: 6.4, shopping: 8.8, 'health & wellness': 8.7, pet: 1.0, 'other cash': 6.1, other: 8.0 } },
+    midwest:   { label: 'Midwest',      monthly: 5089, income: 6765, shares: { housing: 18.2, groceries: 10.5, 'food & drink': 6.3, bills: 11.3, travel: 11.3, loans: 7.7, shopping: 8.8, 'health & wellness': 10.8, pet: 1.4, 'other cash': 5.3, other: 8.5 } },
+    south:     { label: 'South',        monthly: 4847, income: 6281, shares: { housing: 19.3, groceries: 10.0, 'food & drink': 6.5, bills: 12.3, travel: 11.0, loans: 8.5, shopping: 8.8, 'health & wellness': 9.2, pet: 1.1, 'other cash': 4.4, other: 8.8 } },
+    west:      { label: 'West',         monthly: 6110, income: 7530, shares: { housing: 23.1, groceries: 9.8, 'food & drink': 6.8, bills: 9.9, travel: 11.4, loans: 6.7, shopping: 9.0, 'health & wellness': 8.0, pet: 1.1, 'other cash': 4.8, other: 9.5 } },
+};
+
+/** Color for any spending line: card categories and the cash-paid lines. */
+function spendColor(name) {
+    return CATEGORY_COLORS[name] || CASH_COLORS[name] || CATEGORY_COLORS.other;
+}
 const MOBILE_QUERY = window.matchMedia('(max-width: 760px)');
 
 /* First-run defaults; editable on the Settings page. */
@@ -178,28 +221,74 @@ function monthsSpanned(rows) {
     return max - min + 1;
 }
 
+/** Sum per key. Spending rows count only the user's own share (see ownAmount). */
 function sumBy(rows, keyFn) {
     const out = new Map();
     rows.forEach(r => {
         const k = keyFn(r);
-        out.set(k, (out.get(k) || 0) + r.Amount);
+        out.set(k, (out.get(k) || 0) + (isSpending(r) ? ownAmount(r) : r.Amount));
     });
     return out;
 }
 
 /**
- * Counts toward spending: not a payment, not excluded and not reimbursable.
- * Costs that are awaiting reimbursement or already reimbursed are someone
- * else's money, so they stay out of every chart, total and monthly average.
+ * Counts toward spending: not a payment, not excluded and not fully
+ * reimbursable. Costs that are awaiting reimbursement or already reimbursed
+ * are someone else's money, so they stay out of every chart, total and
+ * monthly average. A partly reimbursed cost counts with the user's share.
  */
 function isSpending(row) {
-    return row.Category !== PAYMENTS && row.Category !== EXCLUDE && !row.Reimbursement;
+    return row.Category !== PAYMENTS && row.Category !== EXCLUDE
+        && (!row.Reimbursement || row.Reimbursement === REIMB_PARTIAL);
+}
+
+/** Percent of a partly reimbursed row that others paid back (0–100). */
+function reimbPct(row) {
+    if (row.Reimbursement !== REIMB_PARTIAL) return row.Reimbursement ? 100 : 0;
+    const p = Number(row.ReimbPct);
+    return Number.isFinite(p) ? Math.min(100, Math.max(0, p)) : 50;
+}
+
+/** The part of a row the household really paid. */
+function ownAmount(row) {
+    return row.Reimbursement === REIMB_PARTIAL ? row.Amount * (1 - reimbPct(row) / 100) : row.Amount;
+}
+
+/** The part of a purchase someone else pays back. */
+function othersAmount(row) {
+    if (row.Reimbursement === REIMB_PARTIAL) return row.Amount - ownAmount(row);
+    return row.Reimbursement ? row.Amount : 0;
+}
+
+const sumOwn = rows => rows.reduce((a, r) => a + ownAmount(r), 0);
+
+/** Clean list of tags: trimmed, de-duplicated (case-insensitive), max 40 chars each. */
+function cleanTags(value) {
+    const list = Array.isArray(value) ? value : String(value ?? '').split(/[,;]/);
+    const seen = new Set();
+    const out = [];
+    list.forEach(t => {
+        const tag = String(t).trim().replace(/\s+/g, ' ').slice(0, 40);
+        if (tag && !seen.has(tag.toLowerCase())) {
+            seen.add(tag.toLowerCase());
+            out.push(tag);
+        }
+    });
+    return out;
+}
+
+/** Every tag in use, most used first. */
+function allTags() {
+    const counts = new Map();
+    jsonAllData.forEach(r => (r.Tags || []).forEach(t => counts.set(t, (counts.get(t) || 0) + 1)));
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
 }
 
 /** What kind of transaction this is, for display and filtering. */
 function rowType(row) {
     if (row.Reimbursement === REIMB_DONE) return 'reimbursed';
     if (row.Reimbursement === REIMB_PENDING) return 'reimbursable';
+    if (row.Reimbursement === REIMB_PARTIAL) return 'partial';
     if (row.Category === PAYMENTS) return 'payment';
     if (row.Category === EXCLUDE) return 'excluded';
     return 'purchase';
@@ -432,7 +521,22 @@ function normalizeStoredRow(row) {
         'Amount': amount,
         'Category': CATEGORY_COLORS[row.Category] ? row.Category : OTHER,
         'Sub Category': row['Sub Category'] ?? '',
+        ...normalizeExtras(row),
     };
+}
+
+/** Tags and partial-reimbursement fields, from stored data or a CSV. */
+function normalizeExtras(row) {
+    const out = {};
+    const tags = cleanTags(row.Tags);
+    out.Tags = tags.length ? tags : undefined;
+    if (row.Reimbursement === REIMB_PARTIAL) {
+        const p = parseFloat(row.ReimbPct ?? row['Reimbursed %']);
+        out.ReimbPct = Number.isFinite(p) ? Math.min(100, Math.max(0, p)) : 50;
+    } else {
+        out.ReimbPct = undefined;
+    }
+    return out;
 }
 
 function serializeDatabase() {
@@ -464,10 +568,12 @@ function applyDatabase(data) {
         }
     });
     settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+    settings.cashflow = { ...DEFAULT_SETTINGS.cashflow, ...(settings.cashflow || {}) };
+    if (!BASELINES[settings.region]) settings.region = 'us';
     holders = Array.isArray(data.holders) && data.holders.length ? data.holders.map(String) : [...DEFAULT_HOLDERS];
     formats = mergeFormats(data.formats);
     cards = Array.isArray(data.cards) && data.cards.length
-        ? data.cards.filter(c => c && c.name).map(c => ({ id: c.id || newId('card'), name: String(c.name), formatId: c.formatId || '', holder: c.holder || '' }))
+        ? data.cards.filter(c => c && c.name).map(c => ({ id: c.id || newId('card'), name: String(c.name), formatId: c.formatId || '', holder: c.holder || '', limit: Number(c.limit) > 0 ? Number(c.limit) : 0 }))
         : DEFAULT_CARDS.map(c => ({ id: newId('card'), holder: holders[0] || '', ...c }));
     // Cards used by transactions but not configured yet (e.g. data from an older version).
     jsonAllData.forEach(r => {
@@ -656,7 +762,10 @@ function convertTemplate(rows, fileName) {
         if (obj['Bank Category']) row['Bank Category'] = String(obj['Bank Category']);
         if (String(obj.Manual).toLowerCase() === 'true') row.Manual = true;
         if (String(obj.Reviewed).toLowerCase() === 'true') row.Reviewed = true;
-        if ([REIMB_PENDING, REIMB_DONE].includes(obj.Reimbursement)) row.Reimbursement = obj.Reimbursement;
+        if ([REIMB_PENDING, REIMB_DONE, REIMB_PARTIAL].includes(obj.Reimbursement)) row.Reimbursement = obj.Reimbursement;
+        const extras = normalizeExtras({ ...obj, Reimbursement: row.Reimbursement });
+        if (extras.Tags) row.Tags = extras.Tags;
+        if (extras.ReimbPct !== undefined) row.ReimbPct = extras.ReimbPct;
         row.Merchant = row.Merchant ? canonicalMerchant(row.Merchant) : findMerchant(row.Description);
         if (!CATEGORY_COLORS[row.Category]) {
             row['Bank Category'] = row['Bank Category'] || row.Category;
@@ -770,10 +879,10 @@ function deleteData() {
 /* =====================================================================
  * CSV export
  * ===================================================================== */
-const EXPORT_COLUMNS = [...TEMPLATE_COLUMNS, 'Sub Category', 'Bank Category', 'Manual', 'Reimbursement', 'Reviewed'];
+const EXPORT_COLUMNS = [...TEMPLATE_COLUMNS, 'Sub Category', 'Bank Category', 'Manual', 'Reimbursement', 'Reviewed', 'Reimbursed %', 'Tags'];
 
 function csvCell(value) {
-    const s = String(value ?? '');
+    const s = Array.isArray(value) ? value.join('; ') : String(value ?? '');
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -783,7 +892,7 @@ function saveJsonAsCSV(rows, filename = 'transactions.csv') {
         return;
     }
     const lines = [EXPORT_COLUMNS.join(',')];
-    rows.forEach(row => lines.push(EXPORT_COLUMNS.map(c => csvCell(row[c])).join(',')));
+    rows.forEach(row => lines.push(EXPORT_COLUMNS.map(c => csvCell(c === 'Reimbursed %' ? row.ReimbPct : row[c])).join(',')));
     downloadText(lines.join('\r\n'), filename, 'text/csv;charset=utf-8');
 }
 
@@ -809,8 +918,16 @@ function statusBadges(row) {
     let html = '';
     if (row.Reimbursement === REIMB_PENDING) html += '<span class="badge badge-pending">awaiting reimbursement</span>';
     if (row.Reimbursement === REIMB_DONE) html += '<span class="badge badge-done">reimbursed</span>';
+    if (row.Reimbursement === REIMB_PARTIAL) {
+        html += `<span class="badge badge-split" title="Others paid back ${reimbPct(row)}% (${escapeHtml(money(othersAmount(row)))}); your share is ${escapeHtml(money(ownAmount(row)))}">split · ${100 - reimbPct(row)}% yours</span>`;
+    }
     if (needsReview(row)) html += `<span class="badge badge-flag" title="${escapeHtml(flagReasons.get(row))}">⚑ flagged</span>`;
+    html += tagChips(row);
     return html ? `<div class="badges">${html}</div>` : '';
+}
+
+function tagChips(row) {
+    return (row.Tags || []).map(t => `<span class="tag-chip" data-tag="${escapeHtml(t)}">#${escapeHtml(t)}</span>`).join('');
 }
 
 function amountHtml(amount) {
@@ -914,8 +1031,12 @@ function summary() {
     summaryFiles();
     updateTiles();
     summaryCharts();
+    fillCashFlowForm();
+    renderBaselineAndCash();
     renderCoverage();
+    renderUtilization();
     insightCharts();
+    renderTags(jsonData.filter(isSpending));
     topTransactions(jsonData);
     findRecurringExpenses(jsonData);
     summaryCategory(jsonData);
@@ -935,8 +1056,8 @@ function updateTiles() {
     const payments = jsonData.filter(r => r.Category === PAYMENTS);
     const excluded = jsonData.filter(r => r.Category === EXCLUDE);
     const reimbursable = jsonData.filter(r => r.Reimbursement && r.Category !== PAYMENTS);
-    const totalReimb = reimbursable.reduce((a, r) => a + r.Amount, 0);
-    const totalCost = spending.reduce((a, r) => a + r.Amount, 0);
+    const totalReimb = reimbursable.reduce((a, r) => a + othersAmount(r), 0);
+    const totalCost = sumOwn(spending);
     const totalPayments = -payments.reduce((a, r) => a + r.Amount, 0);
     const totalExcluded = excluded.reduce((a, r) => a + r.Amount, 0);
     const nMonths = monthsSpanned(jsonData);
@@ -1022,6 +1143,7 @@ function applyTheme(pref = themePreference(), { redraw = true } = {}) {
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#000000' : '#0b0b0b');
     Object.assign(CATEGORY_COLORS, dark ? CATEGORY_COLORS_DARK : CATEGORY_COLORS_LIGHT);
     SERIES_COLORS.splice(0, SERIES_COLORS.length, ...(dark ? SERIES_COLORS_DARK : SERIES_COLORS_LIGHT));
+    CASH_COLORS = { ...(dark ? CASH_COLORS_DARK : CASH_COLORS_LIGHT) };
     if ($id('themeSelect')) $id('themeSelect').value = pref;
     applyChartDefaults();
     if (redraw) renderEverything();
@@ -1227,29 +1349,8 @@ function summaryCharts() {
         }),
     });
 
-    // --- Monthly spending by category (stacked) ---
-    const byCatMonth = sumBy(spending, r => `${r.Category}|${r.Month}`);
-    const presentCats = SPENDING_CATEGORIES.filter(c => spending.some(r => r.Category === c));
-    destroyChart('stack');
-    charts.stack = new Chart($id('monthlyExpenseByCategoryChart'), {
-        type: 'bar',
-        data: {
-            labels,
-            datasets: presentCats.map(c => ({
-                label: c,
-                data: monthKeys.map(m => Math.round((byCatMonth.get(`${c}|${m}`) || 0) * 100) / 100),
-                backgroundColor: CATEGORY_COLORS[c],
-                borderColor: chartInk().surface,
-                borderWidth: { top: 2 },
-                borderRadius: 0,
-                borderSkipped: false,
-                maxBarThickness: 40,
-            })),
-        },
-        options: baseOptions({
-            scales: { x: categoryAxis({ stacked: true }), y: valueAxis({ stacked: true }) },
-        }),
-    });
+    // --- Monthly spending by category, as a share of each month (100% stacked) ---
+    renderCategoryShare(spending, monthKeys, labels);
 
     // --- Doughnuts: average monthly spending by category / by card ---
     const doughnut = (name, canvasId, map, colorOf) => {
@@ -1286,6 +1387,390 @@ function summaryCharts() {
     };
     doughnut('catPie', 'categoryPieChart', sumBy(spending, r => r.Category), k => CATEGORY_COLORS[k] || CATEGORY_COLORS.other);
     doughnut('bankPie', 'bankPieChart', sumBy(spending, r => r.Card), cardColor);
+}
+
+/* ---------------------------------------------------------------------
+ * Cash paid outside the cards (entered on the dashboard), regional
+ * baselines, cash flow, credit-line use and tags.
+ * ------------------------------------------------------------------- */
+
+/** Monthly amounts paid outside the cards, by spending line. Cash bills count as "bills". */
+function cashLines() {
+    const cf = settings.cashflow;
+    const pos = v => (Number(v) > 0 ? Number(v) : 0);
+    return { [HOUSING]: pos(cf.housing), [LOANS]: pos(cf.loans), bills: pos(cf.bills), [OTHER_CASH]: pos(cf.otherCash) };
+}
+
+/** Cash lines belong in household-wide views only, not when filtered to one card, holder or category. */
+function cashApplies() {
+    const f = getSummaryFilters();
+    return f.category === 'all' && f.bank === 'all' && f.holder === 'all';
+}
+
+/**
+ * Spending per line per month: card categories (the household's own share)
+ * plus, for household-wide views, the cash lines. Map name -> [$ per month].
+ */
+function spendingLines(spending, monthKeys) {
+    const byCatMonth = sumBy(spending, r => `${r.Category}|${r.Month}`);
+    const cash = cashApplies() ? cashLines() : {};
+    const lines = new Map();
+    CASH_CATEGORIES.forEach(c => { if (cash[c]) lines.set(c, monthKeys.map(() => cash[c])); });
+    SPENDING_CATEGORIES.forEach(c => {
+        const extra = cash[c] || 0;
+        const values = monthKeys.map(m => (byCatMonth.get(`${c}|${m}`) || 0) + extra);
+        if (values.some(v => v > 0)) lines.set(c, values);
+    });
+    return lines;
+}
+
+/** The region's average shares, re-scaled to the lines being compared (so both add up to 100%). */
+function baselineShares(names) {
+    const shares = BASELINES[settings.region].shares;
+    const sum = names.reduce((a, n) => a + (shares[n] || 0), 0);
+    return Object.fromEntries(names.map(n => [n, sum ? ((shares[n] || 0) / sum) * 100 : 0]));
+}
+
+const pctTick = v => `${Math.round(v)}%`;
+
+function renderCategoryShare(spending, monthKeys, labels) {
+    const ink = chartInk();
+    const region = BASELINES[settings.region];
+    const lines = spendingLines(spending, monthKeys);
+    const names = [...lines.keys()];
+    const totals = monthKeys.map((_, i) => names.reduce((a, n) => a + lines.get(n)[i], 0));
+    const base = baselineShares(names);
+    const baseLabel = `${region.label} avg`;
+    const nCols = monthKeys.length;
+    $id('shareNote').textContent = cashApplies() && CASH_CATEGORIES.some(c => cashLines()[c])
+        ? `last bar: average household in the ${region.label === 'U.S. average' ? 'U.S.' : region.label}`
+        : `last bar: ${region.label === 'U.S. average' ? 'U.S.' : region.label} average for the same categories · add rent & loans under Cash flow to include them`;
+    destroyChart('stack');
+    charts.stack = new Chart($id('monthlyExpenseByCategoryChart'), {
+        type: 'bar',
+        data: {
+            labels: nCols ? [...labels, baseLabel] : [],
+            datasets: names.map(n => {
+                const color = spendColor(n);
+                const dollars = lines.get(n);
+                return {
+                    label: n,
+                    data: [...dollars.map((v, i) => (totals[i] ? (v / totals[i]) * 100 : 0)), base[n]],
+                    dollars,
+                    backgroundColor: [...dollars.map(() => color), hexToRgba(color, 0.78)],
+                    borderColor: ink.surface,
+                    borderWidth: { top: 2 },
+                    borderRadius: 0,
+                    borderSkipped: false,
+                    maxBarThickness: 40,
+                };
+            }),
+        },
+        options: baseOptions({
+            plugins: {
+                legend: { position: 'bottom', align: 'start' },
+                tooltip: {
+                    filter: item => item.raw > 0.05,
+                    itemSort: (a, b) => b.raw - a.raw,
+                    callbacks: {
+                        title: items => (items[0]?.dataIndex === nCols ? `${baseLabel} (BLS)` : items[0]?.label),
+                        label: ctx => {
+                            const n = ctx.dataset.label;
+                            if (ctx.dataIndex === nCols) {
+                                return ` ${n}: ${ctx.raw.toFixed(1)}% · ≈ ${money(region.monthly * (region.shares[n] || 0) / 100)}/mo`;
+                            }
+                            return ` ${n}: ${money(ctx.dataset.dollars[ctx.dataIndex])} (${ctx.raw.toFixed(1)}%)`;
+                        },
+                        footer: items => (items.length && items[0].dataIndex < nCols ? `Total ${money(totals[items[0].dataIndex])}` : ''),
+                    },
+                },
+            },
+            scales: {
+                x: categoryAxis({ stacked: true }),
+                y: valueAxis({ stacked: true, max: 100, ticks: { maxTicksLimit: 5, callback: pctTick } }),
+            },
+        }),
+    });
+}
+
+/** Your average monthly mix vs. the regional average household. */
+function renderBaseline(spending, monthKeys) {
+    const ink = chartInk();
+    const region = BASELINES[settings.region];
+    const lines = spendingLines(spending, monthKeys);
+    const n = monthKeys.length || 1;
+    const names = [...lines.keys()];
+    const yours = Object.fromEntries(names.map(k => [k, lines.get(k).reduce((a, v) => a + v, 0) / n]));
+    const total = names.reduce((a, k) => a + yours[k], 0);
+    const base = baselineShares(names);
+    const yourShare = k => (total ? (yours[k] / total) * 100 : 0);
+    const regionCovered = names.reduce((a, k) => a + (region.shares[k] || 0), 0) / 100 * region.monthly;
+    $id('baselineSubtitle').textContent = total
+        ? `you ${money(total)}/mo · ${region.label} household ≈ ${money(regionCovered)}/mo on the same lines`
+        : '';
+    destroyChart('baseline');
+    charts.baseline = new Chart($id('baselineChart'), {
+        type: 'bar',
+        data: {
+            labels: names,
+            datasets: [
+                { label: 'You', data: names.map(yourShare), backgroundColor: ink.accent, borderSkipped: 'start', maxBarThickness: 12 },
+                { label: `${region.label} avg`, data: names.map(k => base[k]), backgroundColor: ink.neutral, borderSkipped: 'start', maxBarThickness: 12 },
+            ],
+        },
+        options: baseOptions({
+            indexAxis: 'y',
+            interaction: { mode: 'index', axis: 'y', intersect: false },
+            plugins: {
+                legend: { position: 'bottom', align: 'start' },
+                tooltip: {
+                    callbacks: {
+                        label: ctx => (ctx.datasetIndex === 0
+                            ? ` You: ${ctx.raw.toFixed(1)}% · ${money(yours[ctx.label])}/mo`
+                            : ` ${ctx.dataset.label}: ${ctx.raw.toFixed(1)}% · ${money(total * ctx.raw / 100)}/mo at your total`),
+                        footer: items => {
+                            if (!items.length) return '';
+                            const diff = yourShare(items[0].label) - base[items[0].label];
+                            return Math.abs(diff) < 0.5 ? 'About average' : `${Math.abs(diff).toFixed(1)} points ${diff > 0 ? 'above' : 'below'} average`;
+                        },
+                    },
+                },
+            },
+            scales: { x: { grid: { color: ink.grid }, ticks: { maxTicksLimit: 5, callback: pctTick } }, y: { grid: { display: false } } },
+        }),
+    });
+}
+
+/** Money in (take-home pay) vs. money out (cards + cash bills) per month. */
+function renderCashFlow(spending, monthKeys, labels) {
+    const ink = chartInk();
+    const cf = settings.cashflow;
+    const cash = cashLines();
+    const region = BASELINES[settings.region];
+    const income = Number(cf.income) > 0 ? Number(cf.income) : 0;
+    const cardByMonth = sumBy(spending, r => r.Month);
+    const card = monthKeys.map(m => cardByMonth.get(m) || 0);
+    const cashTotal = Object.values(cash).reduce((a, v) => a + v, 0);
+    const out = card.map(v => v + cashTotal);
+    const outflow = [
+        { label: 'Cards', data: card, color: ink.accent },
+        { label: HOUSING, data: monthKeys.map(() => cash[HOUSING]), color: spendColor(HOUSING) },
+        { label: LOANS, data: monthKeys.map(() => cash[LOANS]), color: spendColor(LOANS) },
+        { label: 'bills (not on cards)', data: monthKeys.map(() => cash.bills), color: spendColor('bills') },
+        { label: OTHER_CASH, data: monthKeys.map(() => cash[OTHER_CASH]), color: spendColor(OTHER_CASH) },
+    ].filter(s => s.data.some(v => v > 0));
+
+    const thisMonth = monthStart(toISODate(new Date()));
+    const full = monthKeys.map((m, i) => i).filter(i => monthKeys[i] !== thisMonth);
+    const avg = arr => (full.length ? full.reduce((a, i) => a + arr[i], 0) / full.length : 0);
+    const avgOut = avg(out);
+    const left = income - avgOut;
+    const summary = $id('cashFlowSummary');
+    if (!monthKeys.length) {
+        summary.innerHTML = '<span class="muted">No data in this period.</span>';
+    } else if (!income) {
+        summary.innerHTML = `<span>Average month out: <strong>${escapeHtml(money(avgOut))}</strong></span>
+            <span class="muted">Enter your take-home pay to see what's left each month.</span>`;
+    } else {
+        summary.innerHTML = `
+            <span>In <strong>${escapeHtml(money(income))}</strong></span>
+            <span>Out <strong>${escapeHtml(money(avgOut))}</strong> <span class="muted">avg</span></span>
+            <span class="${left >= 0 ? 'good' : 'bad'}">${left >= 0 ? 'Left' : 'Short'} <strong>${escapeHtml(money(Math.abs(left)))}</strong>
+                <span class="muted">(${income ? Math.round((left / income) * 100) : 0}% ${left >= 0 ? 'saved' : 'over'})</span></span>`;
+    }
+    summary.insertAdjacentHTML('beforeend', `<span class="muted small">${escapeHtml(region.label)} household: takes home ${escapeHtml(money(region.income))}, spends ${escapeHtml(money(region.monthly))} (${Math.round((region.monthly / region.income) * 100)}%)</span>`);
+
+    destroyChart('cashflow');
+    charts.cashflow = new Chart($id('cashFlowChart'), {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [
+                ...(income ? [{
+                    type: 'line', label: 'Take-home pay', data: monthKeys.map(() => income), stack: 'in',
+                    borderColor: ink.strong, backgroundColor: ink.strong, borderWidth: 2, borderDash: [6, 4],
+                    pointRadius: 0, pointHoverRadius: 4, order: 0,
+                }] : []),
+                ...outflow.map(s => ({
+                    label: s.label, data: s.data, stack: 'out', backgroundColor: s.color,
+                    borderColor: ink.surface, borderWidth: { top: 2 }, borderSkipped: false, maxBarThickness: 40, order: 1,
+                })),
+            ],
+        },
+        options: baseOptions({
+            plugins: {
+                legend: { position: 'bottom', align: 'start' },
+                tooltip: {
+                    filter: item => item.raw > 0,
+                    callbacks: {
+                        label: ctx => ` ${ctx.dataset.label}: ${money(ctx.raw)}`,
+                        footer: items => {
+                            if (!items.length) return '';
+                            const i = items[0].dataIndex;
+                            const lines = [`Out ${money(out[i])}`];
+                            if (income) lines.push(`${income - out[i] >= 0 ? 'Left' : 'Short'} ${money(Math.abs(income - out[i]))}`);
+                            if (monthKeys[i] === thisMonth) lines.push('(month not over yet)');
+                            return lines;
+                        },
+                    },
+                },
+            },
+            scales: { x: categoryAxis({ stacked: true }), y: valueAxis({ stacked: true }) },
+        }),
+    });
+}
+
+function fillCashFlowForm() {
+    const cf = settings.cashflow;
+    [['cfIncome', 'income'], ['cfHousing', 'housing'], ['cfLoans', 'loans'], ['cfBills', 'bills'], ['cfOther', 'otherCash']]
+        .forEach(([id, key]) => { if (document.activeElement !== $id(id)) $id(id).value = cf[key] ? cf[key] : ''; });
+    $id('cfRegion').value = settings.region;
+}
+
+function onCashFlowInput(e) {
+    const map = { cfIncome: 'income', cfHousing: 'housing', cfLoans: 'loans', cfBills: 'bills', cfOther: 'otherCash' };
+    if (e.target.id === 'cfRegion') {
+        settings.region = BASELINES[e.target.value] ? e.target.value : 'us';
+    } else if (map[e.target.id]) {
+        const v = parseAmount(e.target.value);
+        settings.cashflow[map[e.target.id]] = Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0;
+    } else {
+        return;
+    }
+    setDirty(true);
+    summaryCharts();
+    renderBaselineAndCash();
+}
+
+/** Monthly keys/labels for the dashboard period (no gaps). */
+function dashboardMonths() {
+    if (!jsonData.length) return { monthKeys: [], labels: [] };
+    const sorted = jsonData.map(r => r.Month).sort();
+    const monthKeys = monthRange(sorted[0], sorted[sorted.length - 1]);
+    return { monthKeys, labels: monthKeys.map(formatMonth) };
+}
+
+function renderBaselineAndCash() {
+    const spending = jsonData.filter(isSpending);
+    const { monthKeys, labels } = dashboardMonths();
+    renderBaseline(spending, monthKeys);
+    renderCashFlow(spending, monthKeys, labels);
+}
+
+/**
+ * Credit-line use: each card's purchases in a month ÷ its credit limit.
+ * (Purchases charged in the month stand in for the statement balance.)
+ */
+function renderUtilization() {
+    const ink = chartInk();
+    const f = getSummaryFilters();
+    const { monthKeys, labels } = dashboardMonths();
+    const withLimit = cards.filter(c => c.limit > 0 && (f.bank === 'all' || c.name === f.bank));
+    const note = $id('utilizationSummary');
+    $id('utilizationBox').hidden = !withLimit.length;
+    if (!withLimit.length) {
+        destroyChart('utilization');
+        note.innerHTML = 'Add each card\'s credit limit to see how much of it you use every month. <button type="button" class="link-btn" data-goto-limits>Set credit limits</button>';
+        return;
+    }
+    const rows = jsonAllData.filter(r => r.Category !== PAYMENTS && r.Category !== EXCLUDE
+        && (!f.startDate || r['Post Date'] >= f.startDate) && (!f.endDate || r['Post Date'] <= f.endDate)
+        && (f.holder === 'all' || r['Card Holder'] === f.holder));
+    const used = new Map(); // card|month -> { total, byHolder }
+    rows.forEach(r => {
+        const k = `${r.Card}|${r.Month}`;
+        const u = used.get(k) || { total: 0, byHolder: new Map() };
+        u.total += r.Amount;
+        const h = r['Card Holder'] || '(blank)';
+        u.byHolder.set(h, (u.byHolder.get(h) || 0) + r.Amount);
+        used.set(k, u);
+    });
+    let worst = null;
+    // Cards not used in the period would all sit on the 0% line; leave them out.
+    const active = withLimit.filter(c => monthKeys.some(m => used.has(`${c.name}|${m}`)));
+    const idle = withLimit.length - active.length;
+    const datasets = active.map(c => {
+        const data = monthKeys.map(m => {
+            const pct = ((used.get(`${c.name}|${m}`)?.total || 0) / c.limit) * 100;
+            if (!worst || pct > worst.pct) worst = { pct, card: c, month: m };
+            return Math.round(pct * 10) / 10;
+        });
+        const color = cardColor(c.name);
+        return {
+            label: c.holder ? `${c.name} · ${c.holder}` : c.name, card: c, data,
+            borderColor: color, backgroundColor: color, borderWidth: 2, cubicInterpolationMode: 'monotone',
+            pointRadius: monthKeys.length < 2 ? 5 : 2.5, pointHoverRadius: 5, pointBorderColor: ink.surface, pointBorderWidth: 1.5,
+        };
+    });
+    datasets.push({
+        label: '30% guideline', data: monthKeys.map(() => 30), borderColor: ink.baseline, backgroundColor: ink.baseline,
+        borderDash: [2, 4], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0,
+    });
+    note.innerHTML = worst && worst.pct > 0
+        ? `Highest: <strong>${escapeHtml(worst.card.name)}</strong> at <strong class="${worst.pct > 30 ? 'bad' : 'good'}">${Math.round(worst.pct)}%</strong> in ${escapeHtml(formatMonth(worst.month))} · keeping each card under 30% helps your credit score.`
+        : 'No purchases on cards with a limit in this period.';
+    if (idle) note.insertAdjacentHTML('beforeend', ` <span class="muted">(${idle} card${idle === 1 ? '' : 's'} not used in this period not shown)</span>`);
+    destroyChart('utilization');
+    charts.utilization = new Chart($id('utilizationChart'), {
+        type: 'line',
+        data: { labels, datasets },
+        options: baseOptions({
+            plugins: {
+                legend: { position: 'bottom', align: 'start' },
+                tooltip: {
+                    filter: item => item.dataset.card,
+                    itemSort: (a, b) => b.raw - a.raw,
+                    callbacks: {
+                        label: ctx => {
+                            const c = ctx.dataset.card;
+                            const u = used.get(`${c.name}|${monthKeys[ctx.dataIndex]}`);
+                            const split = u && u.byHolder.size > 1
+                                ? ` (${[...u.byHolder.entries()].map(([h, v]) => `${h} ${currencyFmt0.format(v)}`).join(', ')})` : '';
+                            return ` ${ctx.dataset.label}: ${ctx.raw}% · ${currencyFmt0.format(u?.total || 0)} of ${currencyFmt0.format(c.limit)}${split}`;
+                        },
+                    },
+                },
+            },
+            scales: { x: categoryAxis(), y: valueAxis({ suggestedMax: 40, ticks: { maxTicksLimit: 5, callback: pctTick } }) },
+        }),
+    });
+}
+
+/** Spending per tag in the period (household share). Click a bar to list its transactions. */
+function renderTags(spending) {
+    const ink = chartInk();
+    const byTag = new Map();
+    spending.forEach(r => (r.Tags || []).forEach(t => {
+        const g = byTag.get(t) || { sum: 0, n: 0 };
+        g.sum += ownAmount(r);
+        g.n++;
+        byTag.set(t, g);
+    }));
+    const entries = [...byTag.entries()].sort((a, b) => b[1].sum - a[1].sum).slice(0, 12);
+    $id('tagEmpty').hidden = entries.length > 0;
+    $id('tagBox').hidden = !entries.length;
+    $id('tagBox').style.height = `${Math.max(120, entries.length * 30 + 40)}px`;
+    destroyChart('tags');
+    if (!entries.length) return;
+    charts.tags = new Chart($id('tagChart'), {
+        type: 'bar',
+        data: {
+            labels: entries.map(([t]) => `#${t}`),
+            datasets: [{ label: 'Spent', data: entries.map(([, g]) => g.sum), backgroundColor: ink.accent, borderSkipped: 'start', maxBarThickness: 16 }],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            indexAxis: 'y',
+            plugins: {
+                legend: { display: false },
+                tooltip: { callbacks: { label: ctx => ` ${money(ctx.raw)} · ${entries[ctx.dataIndex][1].n} transaction${entries[ctx.dataIndex][1].n === 1 ? '' : 's'} (click to list)` } },
+            },
+            scales: { x: { grid: { color: ink.grid }, ticks: { maxTicksLimit: 5, callback: moneyTick } }, y: { grid: { display: false } } },
+            onClick: (_, elements) => { if (elements.length) showTag(entries[elements[0].index][0]); },
+            onHover: (e, elements) => { e.native.target.style.cursor = elements.length ? 'pointer' : 'default'; },
+        },
+    });
 }
 
 function summaryCategory(rows) {
@@ -1345,25 +1830,31 @@ function summaryCategory(rows) {
         .join(' ');
 }
 
-function transactionListHtml(rows, rightSub) {
+function transactionListHtml(rows, rightSub, { editable = false } = {}) {
     if (!rows.length) return '<li class="empty-state">Nothing to show for the selected filters.</li>';
+    const indexOf = editable ? new Map(jsonAllData.map((r, i) => [r, i])) : null;
     return rows.map(r => `
-        <li class="tx-row">
+        <li class="tx-row${editable ? ' tx-row-edit' : ''}">
             <span class="tx-avatar" style="--pill:${CATEGORY_COLORS[r.Category] || CATEGORY_COLORS.other}">${escapeHtml((r.Merchant || '?').charAt(0))}</span>
             <div class="tx-main">
                 <div class="cell-main">${needsReview(r) ? '<span class="flag-mark" title="Flagged for review">⚑</span> ' : ''}${escapeHtml(r.Merchant || r.Description)}</div>
                 <div class="cell-sub" title="${escapeHtml(r.Description)}">${escapeHtml(r.Card)} · ${escapeHtml(r['Card Holder'])} · ${escapeHtml(r.Category)}</div>
+                ${r.Tags && r.Tags.length ? `<div class="badges">${tagChips(r)}</div>` : ''}
             </div>
             <div class="tx-amount">
                 ${amountHtml(r.Amount)}
                 <div class="cell-sub">${escapeHtml(rightSub(r))}</div>
             </div>
+            ${editable ? `<button type="button" class="icon-btn edit-btn" data-index="${indexOf.get(r)}" aria-label="Edit ${escapeHtml(r.Merchant || r.Description)}" title="Edit">${EDIT_ICON}</button>` : ''}
         </li>`).join('');
 }
 
+const EDIT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75l11-11.03-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
+
 function topTransactions(rows, n = 20) {
     const top = rows.filter(isSpending).sort((a, b) => b.Amount - a.Amount).slice(0, n);
-    $id('topNList').innerHTML = transactionListHtml(top, r => formatDay(r['Post Date']));
+    $id('topNList').innerHTML = transactionListHtml(top, r => (r.Reimbursement === REIMB_PARTIAL
+        ? `${formatDay(r['Post Date'])} · yours ${money(ownAmount(r))}` : formatDay(r['Post Date'])), { editable: true });
 }
 
 /**
@@ -1397,52 +1888,6 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 function insightCharts() {
     const spending = jsonData.filter(isSpending);
 
-    // --- 1. Transaction sizes over time, flagged ones highlighted ---
-    const series = { normal: [], flagged: [], reimb: [] };
-    jsonData.filter(r => r.Category !== PAYMENTS && r.Category !== EXCLUDE && r.Amount > 0).forEach(r => {
-        const pt = { x: parseDate(r['Post Date']).getTime(), y: r.Amount, row: r };
-        if (r.Reimbursement) series.reimb.push(pt);
-        else if (needsReview(r)) series.flagged.push(pt);
-        else series.normal.push(pt);
-    });
-    destroyChart('scatter');
-    charts.scatter = new Chart($id('outlierScatterChart'), {
-        type: 'scatter',
-        data: {
-            datasets: [
-                { label: 'Purchases', data: series.normal, backgroundColor: hexToRgba(chartInk().accent, 0.5), borderColor: chartInk().surface, borderWidth: 1, pointRadius: 4, pointHoverRadius: 6 },
-                { label: 'Flagged', data: series.flagged, backgroundColor: chartInk().bad, borderColor: chartInk().surface, borderWidth: 2, pointRadius: 7, pointHoverRadius: 9, pointStyle: 'triangle' },
-                { label: 'Reimbursable / reimbursed', data: series.reimb, backgroundColor: SERIES_COLORS[0], borderColor: chartInk().surface, borderWidth: 2, pointRadius: 6, pointHoverRadius: 8, pointStyle: 'rectRounded' },
-            ],
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: { position: 'bottom', align: 'start' },
-                tooltip: {
-                    callbacks: {
-                        label: ctx => {
-                            const r = ctx.raw.row;
-                            const reason = flagReasons.get(r);
-                            return `${r.Merchant || r.Description}: ${money(r.Amount)} · ${formatDay(r['Post Date'])}${reason ? ' · ' + reason : ''}`;
-                        },
-                    },
-                },
-            },
-            scales: {
-                x: { type: 'linear', grid: { display: false }, ticks: { maxTicksLimit: 8, maxRotation: 0, callback: v => new Date(v).toLocaleString('en-US', { month: 'short', year: '2-digit' }) } },
-                y: valueAxis(),
-            },
-            onClick: (_, elements) => {
-                if (!elements.length) return;
-                const { datasetIndex, index } = elements[0];
-                const row = charts.scatter.data.datasets[datasetIndex].data[index].row;
-                openEditPopup(jsonAllData.indexOf(row));
-            },
-        },
-    });
-
     // --- 2. Top merchants ---
     const merchants = [...sumBy(spending, r => r.Merchant || '(unknown)').entries()]
         .sort((a, b) => b[1] - a[1]).slice(0, 10);
@@ -1464,7 +1909,7 @@ function insightCharts() {
 
     // --- 3. Spending by day of week (average per weekday in the period) ---
     const totals = new Array(7).fill(0);
-    spending.forEach(r => { totals[(parseDate(r['Post Date']).getDay() + 6) % 7] += r.Amount; });
+    spending.forEach(r => { totals[(parseDate(r['Post Date']).getDay() + 6) % 7] += ownAmount(r); });
     const dayCounts = new Array(7).fill(0);
     const start = parseDate($id('startDate').value) || (spending.length ? parseDate(spending.map(r => r['Post Date']).sort()[0]) : null);
     const end = parseDate($id('endDate').value) || new Date();
@@ -1493,7 +1938,7 @@ function insightCharts() {
     const cumulative = month => {
         if (!month) return [];
         const daily = new Array(31).fill(0);
-        spending.filter(r => r.Month === month).forEach(r => { daily[+r['Post Date'].slice(8, 10) - 1] += r.Amount; });
+        spending.filter(r => r.Month === month).forEach(r => { daily[+r['Post Date'].slice(8, 10) - 1] += ownAmount(r); });
         const d = parseDate(month);
         let lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
         const today = new Date();
@@ -1554,13 +1999,14 @@ const REVIEW_ACTIONS = {
     purchase: 'Looks right — keep as is',
     pending: 'Reimbursable — awaiting payment',
     reimbursed: 'Reimbursable — already reimbursed',
+    partial: 'Split — others paid part of it…',
     payment: 'Payment / credit',
     exclude: 'Exclude (transfer, one-off)',
 };
 
 function reviewActionSelect(row, index) {
     const options = Object.entries(REVIEW_ACTIONS)
-        .filter(([key]) => row.Category !== PAYMENTS || !['pending', 'reimbursed', 'payment'].includes(key))
+        .filter(([key]) => row.Category !== PAYMENTS || !['pending', 'reimbursed', 'partial', 'payment'].includes(key))
         .map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
     return `<select class="action-select" data-action-index="${index}" aria-label="Mark transaction as">
         <option value="">Mark as…</option>${options}</select>`;
@@ -1571,10 +2017,12 @@ function applyReviewAction(row, action) {
         case 'purchase':
             row.Reviewed = true;
             delete row.Reimbursement;
+            delete row.ReimbPct;
             break;
         case 'pending':
         case 'reimbursed':
             row.Reimbursement = action === 'pending' ? REIMB_PENDING : REIMB_DONE;
+            delete row.ReimbPct;
             break;
         case 'payment':
         case 'exclude':
@@ -1583,10 +2031,12 @@ function applyReviewAction(row, action) {
             row.Manual = true;
             row.Reviewed = true;
             delete row.Reimbursement;
+            delete row.ReimbPct;
             break;
         case 'none':
             row.Reviewed = true;
             delete row.Reimbursement;
+            delete row.ReimbPct;
             break;
         default:
             return;
@@ -1636,9 +2086,11 @@ function renderReview() {
                 <div class="cell-sub">${escapeHtml(formatDay(r['Post Date']))} · ${escapeHtml(r.Card)} · ${escapeHtml(r['Card Holder'])}</div>
                 ${statusBadges(r)}
             </div>
-            <div class="tx-amount">${amountHtml(r.Amount)}</div>
+            <div class="tx-amount">${amountHtml(r.Amount)}${r.Reimbursement === REIMB_PARTIAL ? `<div class="cell-sub">others ${escapeHtml(money(othersAmount(r)))}</div>` : ''}</div>
             <div class="review-actions">
-                ${isPending
+                ${r.Reimbursement === REIMB_PARTIAL
+                    ? `<button class="btn btn-ghost btn-sm edit-btn" data-index="${i}">Edit split</button>`
+                    : isPending
                     ? `<button class="btn btn-secondary btn-sm" data-reimb="${i}" data-to="reimbursed">Mark received</button>`
                     : `<button class="btn btn-ghost btn-sm" data-reimb="${i}" data-to="pending">Undo</button>`}
                 <button class="btn btn-ghost btn-sm" data-reimb="${i}" data-to="none" title="Treat as a normal purchase again">Remove</button>
@@ -1650,6 +2102,14 @@ function renderReview() {
 function onReviewAction(index, action) {
     const row = jsonAllData[index];
     if (!row || !action) return;
+    if (action === 'partial') { // needs a percentage: open the edit dialog with "split" chosen
+        openEditPopup(index);
+        $id('editReimbursement').value = REIMB_PARTIAL;
+        syncSplitField();
+        $id('editReimbPct').focus();
+        renderReview(); // reset the "Mark as…" dropdown
+        return;
+    }
     applyReviewAction(row, action);
     refreshAll();
     const name = row.Merchant || row.Description;
@@ -1683,16 +2143,85 @@ function updateSetting(key, value) {
 /* =====================================================================
  * Transactions (edit) tab
  * ===================================================================== */
+let shownRows = []; // rows currently listed on the Transactions tab
+
+/** Sub categories for the chosen category (or all of them), keeping the choice when still valid. */
+function fillSubCategoryFilter(category) {
+    const select = $id('updateSubCategory');
+    const subs = new Map(); // sub -> count
+    let blank = 0;
+    jsonAllData.forEach(r => {
+        if (category !== 'all' && r.Category !== category) return;
+        const s = r['Sub Category'] || '';
+        if (s) subs.set(s, (subs.get(s) || 0) + 1); else blank++;
+    });
+    const key = category + '|' + [...subs.keys()].sort().join('|') + '|' + blank;
+    if (select.dataset.key === key) return;
+    select.dataset.key = key;
+    const previous = select.value;
+    select.innerHTML = '<option value="all">All</option>'
+        + [...subs.keys()].sort((a, b) => a.localeCompare(b)).map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')
+        + (blank ? '<option value="__none">(none)</option>' : '');
+    select.value = [...select.options].some(o => o.value === previous) ? previous : 'all';
+}
+
+function fillTagFilter() {
+    const select = $id('updateTag');
+    const tags = allTags().sort((a, b) => a.localeCompare(b));
+    const key = tags.join('|');
+    if (select.dataset.key === key) return;
+    select.dataset.key = key;
+    const previous = select.value;
+    select.innerHTML = '<option value="all">All</option>'
+        + tags.map(t => `<option value="${escapeHtml(t)}">#${escapeHtml(t)}</option>`).join('')
+        + (tags.length ? '<option value="__none">(no tag)</option>' : '');
+    select.value = [...select.options].some(o => o.value === previous) ? previous : 'all';
+}
+
+/** Add a tag to every transaction in the current list (e.g. everything from a move). */
+function bulkTag() {
+    if (!shownRows.length) return;
+    const tag = cleanTags(prompt(`Add a tag to all ${shownRows.length} transactions shown (e.g. "moving", "college fees"):`) || '')[0];
+    if (!tag) return;
+    let changed = 0;
+    shownRows.forEach(r => {
+        const tags = r.Tags || [];
+        if (!tags.some(t => t.toLowerCase() === tag.toLowerCase())) {
+            r.Tags = [...tags, tag];
+            changed++;
+        }
+    });
+    refreshAll();
+    toast(`Tagged ${changed} transaction${changed === 1 ? '' : 's'} with #${tag}.`, 'success');
+}
+
+/** Clicking a tag chip anywhere shows that tag's transactions. */
+function showTag(tag) {
+    $id('updateMonth').value = '';
+    ['updateBankDropDown', 'updateUserDropDown', 'updateCategoryDropDown', 'updateSubCategory', 'updateStatus'].forEach(id => { $id(id).value = 'all'; });
+    $id('updateSearch').value = '';
+    fillTagFilter();
+    $id('updateTag').value = tag;
+    retrieveTransactions();
+    activateTab('edit-tab');
+}
+
 function retrieveTransactions() {
     const bank = $id('updateBankDropDown').value;
     const holder = $id('updateUserDropDown').value;
     const month = $id('updateMonth').value; // YYYY-MM or ''
     const category = $id('updateCategoryDropDown').value;
+    fillSubCategoryFilter(category);
+    fillTagFilter();
+    const sub = $id('updateSubCategory').value;
+    const tag = $id('updateTag').value;
     const sortBy = $id('updateSortByDropDown').value;
     const search = normalizeText($id('updateSearch').value);
     const status = $id('updateStatus').value;
     const statusOk = row => status === 'all'
         || (status === 'flagged' ? needsReview(row) : rowType(row) === status);
+    const tagOk = row => tag === 'all'
+        || (tag === '__none' ? !(row.Tags && row.Tags.length) : (row.Tags || []).includes(tag));
 
     const rows = jsonAllData
         .map((row, index) => ({ row, index }))
@@ -1701,20 +2230,24 @@ function retrieveTransactions() {
             (bank === 'all' || row.Card === bank) &&
             (holder === 'all' || row['Card Holder'] === holder) &&
             (category === 'all' || row.Category === category) &&
+            (sub === 'all' || (row['Sub Category'] || '') === (sub === '__none' ? '' : sub)) &&
+            tagOk(row) &&
             statusOk(row) &&
-            (!search || normalizeText(`${row.Description} ${row.Merchant} ${row['Sub Category']}`).includes(search)))
+            (!search || normalizeText(`${row.Description} ${row.Merchant} ${row['Sub Category']} ${(row.Tags || []).join(' ')}`).includes(search)))
         .sort((a, b) => {
             if (sortBy === 'Amount') return b.row.Amount - a.row.Amount;
             if (sortBy === 'Category') return a.row.Category.localeCompare(b.row.Category) || a.row['Post Date'].localeCompare(b.row['Post Date']);
             return a.row['Post Date'].localeCompare(b.row['Post Date']);
         });
 
-    const total = rows.reduce((a, { row }) => a + (isSpending(row) ? row.Amount : 0), 0);
+    const total = rows.reduce((a, { row }) => a + (isSpending(row) ? ownAmount(row) : 0), 0);
     renderTotals(rows.map(r => r.row));
     $id('editSummary').textContent = rows.length
         ? `${rows.length.toLocaleString()} transactions · ${money(total)} spending`
         : '';
 
+    shownRows = rows.map(r => r.row);
+    $id('bulkTagButton').disabled = !rows.length;
     const columns = TABLE_COLUMNS.filter(c => c.key !== 'filename').map(c => ({ ...c, render: wrapped => c.render(wrapped.row) }));
     $id('transactionOutput').innerHTML = tableHtml(rows, columns, '<th class="actions"></th>',
         ({ row, index }) => `<td class="actions">${row.Manual ? '<span class="badge" title="Edited manually">edited</span>' : ''}<button class="btn btn-ghost btn-sm edit-btn" data-index="${index}">Edit</button></td>`);
@@ -1736,7 +2269,7 @@ function groupTotals(rows, key) {
         } else if (r.Category !== EXCLUDE) {
             g.purchases += r.Amount;
             g.nPurchases++;
-            if (r.Reimbursement) g.reimb += r.Amount;
+            if (r.Reimbursement) g.reimb += othersAmount(r);
         }
         groups.set(name, g);
     });
@@ -1910,6 +2443,8 @@ function onCoverageClick(e) {
     $id('updateBankDropDown').value = coverageKey === 'Card' ? name : 'all';
     $id('updateUserDropDown').value = coverageKey === 'Card Holder' ? name : 'all';
     $id('updateCategoryDropDown').value = 'all';
+    $id('updateSubCategory').value = 'all';
+    $id('updateTag').value = 'all';
     $id('updateStatus').value = 'all';
     $id('updateSearch').value = '';
     retrieveTransactions();
@@ -1931,12 +2466,36 @@ function openEditPopup(index) {
     $id('editHolder').value = row['Card Holder'];
     $id('editAmount').value = row.Amount;
     $id('editReimbursement').value = row.Reimbursement || '';
+    $id('editReimbPct').value = row.Reimbursement === REIMB_PARTIAL ? reimbPct(row) : 50;
+    syncSplitField();
+    $id('editTags').value = (row.Tags || []).join(', ');
+    $id('tagSuggestions').innerHTML = allTags().map(t => `<option value="${escapeHtml(t)}">`).join('');
     const reason = flagReasons.get(row);
     $id('editFlag').hidden = !reason;
     $id('editFlag').textContent = reason ? `⚑ ${reason}${row.Reviewed ? ' (reviewed)' : ''}` : '';
     $id('editRemember').checked = false;
     $id('editModal').hidden = false;
     $id('editCategory').focus();
+}
+
+/** Show the "others paid back %" field only for a split cost, with the resulting shares. */
+function syncSplitField() {
+    const partial = $id('editReimbursement').value === REIMB_PARTIAL;
+    $id('editSplitField').hidden = !partial;
+    if (!partial) return;
+    const amount = parseAmount($id('editAmount').value);
+    const pct = Math.min(100, Math.max(0, parseFloat($id('editReimbPct').value) || 0));
+    $id('editSplitInfo').textContent = Number.isFinite(amount)
+        ? `Others pay back ${money(amount * pct / 100)} · your share ${money(amount * (1 - pct / 100))}`
+        : '';
+}
+
+/** "3 people, I paid for all" -> others paid back 2/3. */
+function setSplitPeople(people) {
+    if (people > 1) {
+        $id('editReimbPct').value = Math.round((1 - 1 / people) * 1000) / 10;
+        syncSplitField();
+    }
 }
 
 function closeEditPopup() {
@@ -1953,6 +2512,12 @@ function submitEdit(e) {
         toast('Amount must be a number.', 'error');
         return;
     }
+    const reimbursement = $id('editReimbursement').value;
+    const pct = parseFloat($id('editReimbPct').value);
+    if (reimbursement === REIMB_PARTIAL && (!Number.isFinite(pct) || pct <= 0 || pct >= 100)) {
+        toast('For a split cost, enter what others paid back: more than 0% and less than 100%.', 'error');
+        return;
+    }
     const newCategory = $id('editCategory').value;
     const newMerchant = $id('editMerchant').value.trim();
     row.Description = $id('editDescription').value;
@@ -1963,9 +2528,13 @@ function submitEdit(e) {
     row.Amount = amount;
     row.Manual = true;
     row.Reviewed = true; // saving the dialog counts as reviewing it
-    const reimbursement = $id('editReimbursement').value;
     if (reimbursement) row.Reimbursement = reimbursement;
     else delete row.Reimbursement;
+    if (reimbursement === REIMB_PARTIAL) row.ReimbPct = Math.round(pct * 10) / 10;
+    else delete row.ReimbPct;
+    const tags = cleanTags($id('editTags').value);
+    if (tags.length) row.Tags = tags;
+    else delete row.Tags;
 
     let applied = 0;
     if ($id('editRemember').checked && newMerchant) {
@@ -2153,10 +2722,11 @@ async function init() {
 
     // Transactions
     $id('retrieveButton').addEventListener('click', retrieveTransactions);
-    ['updateBankDropDown', 'updateUserDropDown', 'updateMonth', 'updateCategoryDropDown', 'updateSortByDropDown', 'updateStatus']
+    ['updateBankDropDown', 'updateUserDropDown', 'updateMonth', 'updateCategoryDropDown', 'updateSubCategory', 'updateTag', 'updateSortByDropDown', 'updateStatus']
         .forEach(id => $id(id).addEventListener('change', retrieveTransactions));
     $id('updateSearch').addEventListener('input', retrieveTransactions);
-    ['transactionOutput', 'reviewList', 'reimbList'].forEach(id => $id(id).addEventListener('click', e => {
+    $id('bulkTagButton').addEventListener('click', bulkTag);
+    ['transactionOutput', 'reviewList', 'reimbList', 'topNList'].forEach(id => $id(id).addEventListener('click', e => {
         const edit = e.target.closest('.edit-btn');
         if (edit) openEditPopup(parseInt(edit.dataset.index, 10));
         const reimb = e.target.closest('[data-reimb]');
@@ -2183,6 +2753,32 @@ async function init() {
 
     // Edit dialog
     $id('editForm').addEventListener('submit', submitEdit);
+    $id('editReimbursement').addEventListener('change', syncSplitField);
+    ['editReimbPct', 'editAmount'].forEach(id => $id(id).addEventListener('input', syncSplitField));
+    document.querySelectorAll('[data-split]').forEach(btn =>
+        btn.addEventListener('click', () => setSplitPeople(parseInt(btn.dataset.split, 10))));
+
+    // Tags: a chip anywhere lists that tag's transactions
+    document.addEventListener('click', e => {
+        const chip = e.target.closest('.tag-chip[data-tag]');
+        if (chip && !chip.closest('.modal')) showTag(chip.dataset.tag);
+    });
+
+    // Cash flow, regional baseline and credit limits
+    fillSelect('cfRegion', Object.keys(BASELINES), { labels: Object.values(BASELINES).map(b => b.label) });
+    $id('cashFlowForm').addEventListener('change', onCashFlowInput);
+    $id('cashFlowForm').addEventListener('submit', e => e.preventDefault());
+    $id('utilizationSummary').addEventListener('click', e => {
+        if (!e.target.closest('[data-goto-limits]')) return;
+        activateTab('settings-tab');
+        $id('cardList').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    // Back to top
+    const toTop = $id('toTopButton');
+    const syncToTop = () => toTop.classList.toggle('show', window.scrollY > 600);
+    window.addEventListener('scroll', syncToTop, { passive: true });
+    toTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
     document.querySelectorAll('[data-close-modal]').forEach(el => el.addEventListener('click', closeEditPopup));
     document.addEventListener('keydown', e => {
         if (e.key !== 'Escape') return;

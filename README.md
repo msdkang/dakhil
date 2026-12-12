@@ -4,7 +4,7 @@ A private, serverless app for tracking personal spending. Import credit card and
 
 **Your statements never leave your device.** There is no backend. The app is a set of static files, and everything you import is stored in your own browser or in a file you choose.
 
-Version: **1.3.0** (shown next to the app name in the header)
+Version: **1.4.0** (shown next to the app name in the header)
 
 ## Where your data is stored
 
@@ -29,14 +29,21 @@ Notes:
 
 - The main chart shows spending per month with payments and the monthly average. Hover over or tap a month to see its total and the change from the month before. The 3M, 6M, 1Y, YTD and ALL buttons change the period.
 - **Monthly coverage** is a grid of cards (or card holders) by month, showing purchases per month. A month with no transactions after a card was first used is marked **missing**, usually a statement that hasn't been imported yet. A month far below that card's usual total is outlined as possibly incomplete. Tap a cell to see that month's transactions, or tap a missing cell to go to Import.
-- The **Transactions** page shows purchase and payment totals per card and per card holder for the current filters. Tap a tile to filter by it.
+- The **Transactions** page shows purchase and payment totals per card and per card holder for the current filters. Tap a tile to filter by it. Filters include sub category, tag and type (including split costs).
 - Purchases marked as reimbursable, whether still awaiting payment or already reimbursed, are left out of every chart, total and monthly average. They appear on the Review page.
+- **Split costs**: mark a purchase as *Split: others paid part of it* (for example a group dinner you paid and friends paid you back in cash). Enter the percentage others paid back, or tap the number of people to split it evenly. Only your share counts as spending.
+- **Cash flow**: enter your monthly take-home pay and what you pay outside your cards (rent or mortgage, loan payments, bills, other cash spending). The chart stacks card spending and those amounts each month against your take-home pay and shows what's left.
+- **Spending by category** shows each month as 100% of that month's spending; hover for the dollar amounts. The last bar is the average household in your region, for comparison.
+- **You vs. average household** compares your spending mix with the regional average from the U.S. Bureau of Labor Statistics Consumer Expenditure Survey (2022, Table 1800, by region). The BLS categories are grouped into this app's categories plus housing, loans and other cash spending; personal insurance and pension payroll deductions are left out. Choose the U.S. average, Northeast, Midwest, South or West under Cash flow. The cash amounts are added to these comparisons only when no card, holder or category filter is set.
+- **Credit line use** shows, for each card with a credit limit (set in Settings → Cards), that month's purchases as a percentage of the limit, with a 30% guideline. Hover to see the split between card holders.
+- **Tags**: add tags such as *moving*, *college fees* or *home improvement* to any transaction, or tag a whole filtered list with **Tag all shown** on the Transactions page. *Spending by tag* totals them; tap a bar or any tag chip to list those transactions.
+- **Largest purchases** has an edit button on each row. A back-to-top button appears once you scroll down.
 - **Light and dark themes**: use the button in the header, or choose Light, Dark or "Same as this device" in Settings.
 
 ## Settings
 
 - **Card holders**: the people who use the cards.
-- **Cards**: each card has a name, a statement format and a usual holder. Renaming a card also renames it on every transaction.
+- **Cards**: each card has a name, a statement format, a usual holder and an optional credit limit. Renaming a card also renames it on every transaction.
 - **Statement formats**: built-in templates for common US banks. You can edit any of them, reset them, or add your own. To add one, upload a sample export, the app guesses the header row and column mapping, and you check the result in the preview. Formats support:
   - a single amount column, with purchases as either positive or negative numbers, or separate debit and credit columns;
   - optional category, merchant and card holder columns;
