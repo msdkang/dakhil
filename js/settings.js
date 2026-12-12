@@ -22,7 +22,7 @@ async function renderStorageSettings() {
     $id('storageLocation').textContent = mode === 'file'
         ? `File on this device: ${LocalDB.meta.fileName}${LocalDB.needsReconnect ? ' (needs permission — click Reconnect)' : ''}`
         : mode === 'copy'
-            ? `${LocalDB.meta.fileName}, worked on in this browser`
+            ? `Local database on this device (loaded from ${LocalDB.meta.fileName})`
             : 'This browser’s private storage (IndexedDB) on this device';
     $id('storageModeBrowser').classList.toggle('selected', !inFile);
     $id('storageModeFile').classList.toggle('selected', inFile);
@@ -36,11 +36,10 @@ async function renderStorageSettings() {
     $id('storageOpenCopy').hidden = FS_SUPPORTED;
     $id('storageCreateFile').hidden = !FS_SUPPORTED;
     $id('storageSaveCopy').hidden = FS_SUPPORTED;
-    $id('storageSaveCopy').textContent = mode === 'copy' ? 'Save to file' : 'Save as database file…';
     const copyStatus = $id('fileCopyStatus');
     copyStatus.hidden = mode !== 'copy';
     copyStatus.textContent = mode === 'copy'
-        ? (LocalDB.meta.fileSynced ? `${LocalDB.meta.fileName} is up to date.` : `${LocalDB.meta.fileName} is missing your latest changes. Tap Save to file.`)
+        ? `Loaded from ${LocalDB.meta.fileName}. Save writes your changes to the local database on this device.`
         : '';
     $id('autosaveInput').checked = !!settings.autosave;
 
@@ -100,20 +99,16 @@ async function openDatabaseCopy(file) {
     renderStorageBanner();
 }
 
-/** Phones: save the data as a file (share sheet or download). */
-async function saveDatabaseCopy() {
+/** Phones: export a copy as a file (share sheet or download). */
+async function exportDatabaseCopy() {
     try {
-        clearTimeout(saveTimer);
-        const method = await LocalDB.saveCopy(serializeDatabase());
-        setDirty(false);
+        const { method, name } = await LocalDB.exportCopy(serializeDatabase());
         toast(method === 'share'
-            ? `Choose where to keep ${LocalDB.meta.fileName} (for example Save to Files).`
-            : `${LocalDB.meta.fileName} downloaded. Keep it somewhere safe.`, 'success');
+            ? `Choose where to keep ${name} (for example Save to Files).`
+            : `${name} downloaded. Keep it somewhere safe.`, 'success');
     } catch (err) {
         if (err.name !== 'AbortError') toast(err.message || String(err), 'error');
     }
-    renderStorageSettings();
-    renderStorageBanner();
 }
 
 async function switchToBrowserStorage() {
@@ -495,8 +490,7 @@ function initSettings() {
     $id('storageCreateFile').addEventListener('click', createDatabaseFile);
     $id('storageOpenFile').addEventListener('click', openDatabaseFile);
     $id('storageOpenCopyInput').addEventListener('change', e => openDatabaseCopy(e.target.files[0]));
-    $id('storageSaveCopy').addEventListener('click', saveDatabaseCopy);
-    $id('fileCopyBannerSave').addEventListener('click', saveDatabaseCopy);
+    $id('storageSaveCopy').addEventListener('click', exportDatabaseCopy);
     $id('storageUseBrowserBtn').addEventListener('click', switchToBrowserStorage);
     $id('storageReconnectBtn').addEventListener('click', reconnectStorage);
     $id('autosaveInput').addEventListener('change', e => {

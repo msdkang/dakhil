@@ -2,7 +2,7 @@
  * It only caches the app's own files. It never sees statement data, which
  * is read from local files in the page and stored in IndexedDB / a local file.
  * Bump CACHE when releasing so users get the new files. */
-const CACHE = 'dakhil-v1.1.0';
+const CACHE = 'dakhil-v1.2.0';
 const ASSETS = [
     './',
     './index.html',
@@ -37,11 +37,16 @@ self.addEventListener('activate', event => {
 });
 
 // Network first (so updates show up), cache as the offline fallback.
+// 'no-cache' makes the browser check the server instead of reusing a stale
+// HTTP-cached copy, so Refresh always gets the newest files when online.
 self.addEventListener('fetch', event => {
     const { request } = event;
     if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+    const network = request.mode === 'navigate'
+        ? fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' })
+        : fetch(request, { cache: 'no-cache' });
     event.respondWith(
-        fetch(request)
+        network
             .then(response => {
                 if (response.ok) {
                     const copy = response.clone();

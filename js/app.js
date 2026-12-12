@@ -10,7 +10,7 @@
  * js/settings.js
  * ===================================================================== */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const TAB_KEY = 'activeTab';
 
 const DEFAULT_SETTINGS = {
@@ -366,14 +366,25 @@ function categorize({ description, merchant, bankCategory, amount }) {
 const MERCHANT_PREFIXES = /^(?:(?:sq|sqc|tst|sp|py|pp|paypal|dd|ddbr|ic|cke|wpy|bt|fs|pos|par|lsp|clv|toast|gglpay|google|apl|in|ec|sms|pmt)\s*\*\s*)+/i;
 const STOP_WORDS = new Set(['a', 'an', 'and', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with', 'www', 'com', 'inc', 'llc', 'co', 'corp', 'us', 'usa', 'store', 'purchase', 'pos', 'debit']);
 
+/**
+ * One name for merchants that banks spell many ways. Amazon.com, Amazon
+ * Marketplace, AMZN Mktp US, Amazon Retail… are all "Amazon" (Prime Video
+ * stays separate: it is a streaming bill).
+ */
+function canonicalMerchant(name) {
+    const s = String(name ?? '');
+    if (/(\b|_)(amzn|amazon)/i.test(s) && !/prime\s*video/i.test(s)) return 'Amazon';
+    return s;
+}
+
 /** Turn a raw bank description into a short, readable merchant name. */
 function findMerchant(description, rawMerchant) {
     if (rawMerchant && String(rawMerchant).trim()) {
-        return titleCase(String(rawMerchant).trim());
+        return canonicalMerchant(titleCase(String(rawMerchant).trim()));
     }
     if (typeof description !== 'string' || !description.trim()) return '';
     let s = description.trim();
-    if (/\b(amzn|amazon)\b/i.test(s) && !/prime video/i.test(s)) return 'Amazon';
+    if (canonicalMerchant(s) === 'Amazon') return 'Amazon';
     s = s.replace(MERCHANT_PREFIXES, '');
     s = s.replace(/#\s*\d+/g, ' ').replace(/\d/g, ' ');
     const parts = s.split(/[^\w'&]+/)
@@ -410,6 +421,7 @@ function normalizeStoredRow(row) {
     const iso = toISODate(date);
     return {
         ...row,
+        'Merchant': canonicalMerchant(row.Merchant),
         'Post Date': iso,
         'Month': monthStart(iso),
         'Amount': amount,
@@ -438,6 +450,14 @@ function applyDatabase(data) {
     data = data || {};
     jsonAllData = (Array.isArray(data.transactions) ? data.transactions : []).map(normalizeStoredRow).filter(Boolean);
     learnedRules = data.rules && typeof data.rules === 'object' ? data.rules : {};
+    // A rule learned for an old Amazon spelling now applies to "amazon".
+    Object.keys(learnedRules).forEach(key => {
+        const canon = canonicalMerchant(key).toLowerCase();
+        if (canon !== key) {
+            if (!learnedRules[canon]) learnedRules[canon] = learnedRules[key];
+            delete learnedRules[key];
+        }
+    });
     settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
     holders = Array.isArray(data.holders) && data.holders.length ? data.holders.map(String) : [...DEFAULT_HOLDERS];
     formats = mergeFormats(data.formats);
@@ -453,13 +473,7 @@ function applyDatabase(data) {
 let saveTimer = null;
 
 function storageLabel() {
-    return LocalDB.meta.mode === 'file' ? LocalDB.meta.fileName : 'this browser';
-}
-
-function renderFileCopyBanner() {
-    const show = LocalDB.meta.mode === 'copy' && !LocalDB.meta.fileSynced;
-    $id('fileCopyBanner').hidden = !show;
-    if (show) $id('fileCopyBannerFile').textContent = LocalDB.meta.fileName;
+    return LocalDB.meta.mode === 'file' ? LocalDB.meta.fileName : 'local database';
 }
 
 async function saveDatabase({ interactive = false, quiet = false } = {}) {
@@ -467,7 +481,7 @@ async function saveDatabase({ interactive = false, quiet = false } = {}) {
     try {
         await LocalDB.save(serializeDatabase(), { interactive });
         setDirty(false);
-        if (!quiet) toast(`Saved ${jsonAllData.length.toLocaleString()} transactions to ${storageLabel()}.`, 'success');
+        if (!quiet) toast(`Saved ${jsonAllData.length.toLocaleString()} transactions to ${LocalDB.meta.mode === 'file' ? LocalDB.meta.fileName : 'the local database on this device'}.`, 'success');
     } catch (err) {
         console.error(err);
         setDirty(true, { schedule: false });
@@ -513,7 +527,6 @@ async function loadDatabase() {
 }
 
 function renderStorageBanner() {
-    renderFileCopyBanner();
     $id('storageBanner').hidden = !LocalDB.needsReconnect;
     $id('storageBannerFile').textContent = LocalDB.meta.fileName || 'your database file';
 }
@@ -639,7 +652,7 @@ function convertTemplate(rows, fileName) {
         if (String(obj.Manual).toLowerCase() === 'true') row.Manual = true;
         if (String(obj.Reviewed).toLowerCase() === 'true') row.Reviewed = true;
         if ([REIMB_PENDING, REIMB_DONE].includes(obj.Reimbursement)) row.Reimbursement = obj.Reimbursement;
-        if (!row.Merchant) row.Merchant = findMerchant(row.Description);
+        row.Merchant = row.Merchant ? canonicalMerchant(row.Merchant) : findMerchant(row.Description);
         if (!CATEGORY_COLORS[row.Category]) {
             row['Bank Category'] = row['Bank Category'] || row.Category;
             applyCategorization(row);
@@ -1837,6 +1850,49 @@ function registerServiceWorker() {
     navigator.serviceWorker.register('sw.js').catch(err => console.warn('Offline mode unavailable:', err));
 }
 
+/* ---------------------------------------------------------------------
+ * Refresh: get the newest version of the app and reload the saved data.
+ * Useful when the app is installed on a phone's home screen, where there
+ * is no browser reload button.
+ * ------------------------------------------------------------------- */
+let unsavedResolve = null;
+
+/** Ask what to do with unsaved changes: 'save' | 'discard' | 'cancel'. */
+function askUnsavedChanges() {
+    $id('unsavedModal').hidden = false;
+    document.querySelector('#unsavedModal [data-unsaved="save"]').focus();
+    return new Promise(resolve => { unsavedResolve = resolve; });
+}
+
+function answerUnsaved(choice) {
+    $id('unsavedModal').hidden = true;
+    if (unsavedResolve) unsavedResolve(choice);
+    unsavedResolve = null;
+}
+
+async function refreshApp() {
+    if (isDirty) {
+        const choice = await askUnsavedChanges();
+        if (choice === 'cancel') return;
+        if (choice === 'save') {
+            await saveDatabase({ interactive: true, quiet: true });
+            if (isDirty) return; // save failed; the error toast explains why
+        } else {
+            clearTimeout(saveTimer);
+            isDirty = false; // don't trigger the "leave page?" warning
+        }
+    }
+    $id('refreshButton').classList.add('spinning');
+    try {
+        // Fetch a new service worker (new app version) if there is one.
+        const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+        if (reg) await Promise.race([reg.update(), new Promise(r => setTimeout(r, 4000))]);
+    } catch (err) {
+        console.warn('Update check failed (offline?):', err);
+    }
+    location.reload();
+}
+
 async function init() {
     Chart.register(crosshairPlugin);
     applyTheme(themePreference(), { redraw: false });
@@ -1929,7 +1985,14 @@ async function init() {
         if (e.key !== 'Escape') return;
         if (!$id('editModal').hidden) closeEditPopup();
         if (!$id('formatModal').hidden) closeFormatEditor();
+        if (!$id('unsavedModal').hidden) answerUnsaved('cancel');
     });
+
+    // Refresh
+    $id('refreshButton').addEventListener('click', refreshApp);
+    document.querySelectorAll('[data-unsaved]').forEach(el =>
+        el.addEventListener('click', () => answerUnsaved(el.dataset.unsaved)));
+    $id('headerVersion').textContent = `v${APP_VERSION}`;
 
     initSettings(); // js/settings.js
 

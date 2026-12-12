@@ -11,9 +11,10 @@
  *    handle to the file; the data itself is not kept in browser storage.
  *  - "copy":    phones and other browsers without that API can't write
  *    back to a file they opened. There the user opens a .json database
- *    file, the app works on a copy in IndexedDB, and "Save to file" hands
- *    an updated file to the phone's share sheet (Save to Files, Drive…)
- *    or downloads it.
+ *    file and it is loaded into IndexedDB, which then is the database:
+ *    Save overwrites it in place, no new files are made. "Export a copy"
+ *    hands a file to the share sheet (Save to Files, Drive…) or downloads
+ *    it, only when the user asks for one.
  *
  * Backups are plain JSON files the user downloads / restores, which also
  * moves data between devices.
@@ -137,11 +138,7 @@ const LocalDB = {
             this.needsReconnect = false;
             await writeHandle(this.handle, data);
         } else {
-            await idbSet('db', data);
-            if (this.meta.mode === 'copy' && this.meta.fileSynced) {
-                this.meta = { ...this.meta, fileSynced: false };
-                await idbSet('storage', this.meta);
-            }
+            await idbSet('db', data); // overwrite the one local database
         }
         this.clearLegacy();
     },
@@ -158,19 +155,20 @@ const LocalDB = {
         await idbSet('db', data);
         this.handle = null;
         this.needsReconnect = false;
-        this.meta = { mode: 'copy', fileName: file.name, fileSynced: true };
+        this.meta = { mode: 'copy', fileName: file.name };
         await idbDel('fileHandle');
         await idbSet('storage', this.meta);
         return data;
     },
 
     /**
-     * Phones: write the data to a file. Uses the share sheet when the browser
-     * can share files (iOS / Android: "Save to Files", Google Drive…), else a
-     * download. Must be called straight from a click, before any other await.
+     * Phones: export a copy of the data as a file. Uses the share sheet when
+     * the browser can share files (iOS / Android: "Save to Files", Google
+     * Drive…), else a download. The local database is not changed. Must be
+     * called straight from a click, before any other await.
      */
-    async saveCopy(data, fileName) {
-        const name = fileName || this.meta.fileName || 'dakhil-wallet.json';
+    async exportCopy(data) {
+        const name = `dakhil-wallet-${new Date().toISOString().slice(0, 10)}.json`;
         const text = JSON.stringify(data);
         const file = new File([text], name, { type: 'application/json' });
         let method = 'download';
@@ -180,12 +178,7 @@ const LocalDB = {
         } else {
             downloadText(text, name, 'application/json');
         }
-        await idbSet('db', data);
-        this.handle = null;
-        this.meta = { mode: 'copy', fileName: name, fileSynced: true };
-        await idbDel('fileHandle');
-        await idbSet('storage', this.meta);
-        return method;
+        return { method, name };
     },
 
     /** Ask for permission again after a restart and read the file. */
