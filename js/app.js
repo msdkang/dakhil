@@ -10,7 +10,7 @@
  * js/settings.js
  * ===================================================================== */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const TAB_KEY = 'activeTab';
 
 const DEFAULT_SETTINGS = {
@@ -68,6 +68,11 @@ function holderNames() {
 function cardColor(name) {
     const i = cardNames().indexOf(name);
     return i === -1 ? CATEGORY_COLORS.other : SERIES_COLORS[i % SERIES_COLORS.length];
+}
+
+function holderColor(name) {
+    const i = holderNames().indexOf(name);
+    return i === -1 ? CATEGORY_COLORS.other : SERIES_COLORS[(i + 4) % SERIES_COLORS.length];
 }
 /* =====================================================================
  * Utilities
@@ -909,6 +914,7 @@ function summary() {
     summaryFiles();
     updateTiles();
     summaryCharts();
+    renderCoverage();
     insightCharts();
     topTransactions(jsonData);
     findRecurringExpenses(jsonData);
@@ -1704,6 +1710,7 @@ function retrieveTransactions() {
         });
 
     const total = rows.reduce((a, { row }) => a + (isSpending(row) ? row.Amount : 0), 0);
+    renderTotals(rows.map(r => r.row));
     $id('editSummary').textContent = rows.length
         ? `${rows.length.toLocaleString()} transactions · ${money(total)} spending`
         : '';
@@ -1711,6 +1718,202 @@ function retrieveTransactions() {
     const columns = TABLE_COLUMNS.filter(c => c.key !== 'filename').map(c => ({ ...c, render: wrapped => c.render(wrapped.row) }));
     $id('transactionOutput').innerHTML = tableHtml(rows, columns, '<th class="actions"></th>',
         ({ row, index }) => `<td class="actions">${row.Manual ? '<span class="badge" title="Edited manually">edited</span>' : ''}<button class="btn btn-ghost btn-sm edit-btn" data-index="${index}">Edit</button></td>`);
+}
+
+/* ---------------------------------------------------------------------
+ * Totals per card and per card holder for the current filters.
+ * Purchases = everything that isn't a payment/credit or excluded (so it
+ * matches the card statement, reimbursable purchases included).
+ * ------------------------------------------------------------------- */
+function groupTotals(rows, key) {
+    const groups = new Map();
+    rows.forEach(r => {
+        const name = r[key] || '';
+        const g = groups.get(name) || { name, purchases: 0, nPurchases: 0, payments: 0, nPayments: 0, reimb: 0 };
+        if (r.Category === PAYMENTS) {
+            g.payments -= r.Amount;
+            g.nPayments++;
+        } else if (r.Category !== EXCLUDE) {
+            g.purchases += r.Amount;
+            g.nPurchases++;
+            if (r.Reimbursement) g.reimb += r.Amount;
+        }
+        groups.set(name, g);
+    });
+    return [...groups.values()].sort((a, b) => b.purchases - a.purchases || a.name.localeCompare(b.name));
+}
+
+function totalsTileHtml(g, filterId, color) {
+    const active = g.name && $id(filterId).value === g.name;
+    const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+    return `
+        <button type="button" class="total-tile${active ? ' active' : ''}" data-filter="${filterId}" data-name="${escapeHtml(g.name)}"
+            title="${active ? 'Show all again' : `Show only ${escapeHtml(g.name || 'blank')}`}" ${g.name ? '' : 'disabled'}>
+            <div class="tile-name"><span class="dot" style="--pill:${color}"></span><span>${escapeHtml(g.name || '(blank)')}</span></div>
+            <dl class="tile-rows">
+                <dt title="${plural(g.nPurchases, 'purchase')}">Purchases (${g.nPurchases.toLocaleString()})</dt><dd class="big">${escapeHtml(money(g.purchases))}</dd>
+                <dt title="${plural(g.nPayments, 'payment')}">Payments (${g.nPayments.toLocaleString()})</dt><dd>${escapeHtml(money(g.payments))}</dd>
+                ${g.reimb ? `<span class="tile-note">incl. ${escapeHtml(money(g.reimb))} reimbursable</span>` : ''}
+            </dl>
+        </button>`;
+}
+
+function renderTotals(rows) {
+    const empty = '<p class="muted">No transactions for these filters.</p>';
+    const cardsHtml = groupTotals(rows, 'Card').map(g => totalsTileHtml(g, 'updateBankDropDown', cardColor(g.name))).join('');
+    const holdersHtml = groupTotals(rows, 'Card Holder').map(g => totalsTileHtml(g, 'updateUserDropDown', holderColor(g.name))).join('');
+    $id('cardTotals').innerHTML = cardsHtml || empty;
+    $id('holderTotals').innerHTML = holdersHtml || empty;
+}
+
+function onTotalsClick(e) {
+    const tile = e.target.closest('.total-tile');
+    if (!tile || !tile.dataset.name) return;
+    const select = $id(tile.dataset.filter);
+    select.value = select.value === tile.dataset.name ? 'all' : tile.dataset.name;
+    retrieveTransactions();
+}
+
+/* ---------------------------------------------------------------------
+ * Dashboard: monthly coverage heatmap (card or holder × month).
+ * Each cell is the purchases total that month. A month with no
+ * transactions at all, after the card was first used, is "missing" —
+ * usually a statement that hasn't been imported. A month far below the
+ * card's usual total is marked as possibly incomplete.
+ * ------------------------------------------------------------------- */
+let coverageKey = 'Card';
+
+function monthRange(first, last) {
+    const out = [];
+    if (!first || !last || first > last) return out;
+    const d = parseDate(first);
+    while (toISODate(d) <= last) {
+        out.push(toISODate(d));
+        d.setMonth(d.getMonth() + 1);
+    }
+    return out;
+}
+
+function shortMonth(iso) {
+    const d = parseDate(iso);
+    return d.toLocaleString('en-US', { month: 'short' }) + (d.getMonth() === 0 ? ` '${String(d.getFullYear()).slice(2)}` : '');
+}
+
+function renderCoverage() {
+    const key = coverageKey;
+    const grid = $id('coverageGrid');
+    const note = $id('coverageSummary');
+    document.querySelectorAll('[data-coverage]').forEach(b => b.classList.toggle('active', b.dataset.coverage === key));
+    const f = getSummaryFilters();
+    // Ignore the category filter here: it would make every other month look "missing".
+    const rows = jsonAllData.filter(r => (f.bank === 'all' || r.Card === f.bank) && (f.holder === 'all' || r['Card Holder'] === f.holder));
+    if (!rows.length) {
+        grid.innerHTML = '';
+        note.className = 'coverage-summary';
+        note.textContent = 'Import statements to see which months each card covers.';
+        return;
+    }
+    const allMonths = rows.map(r => r.Month).sort();
+    const dataFirst = allMonths[0];
+    const dataLast = allMonths[allMonths.length - 1];
+    const start = [f.startDate ? monthStart(f.startDate) : dataFirst, dataFirst].sort()[1];
+    const end = [f.endDate ? monthStart(f.endDate) : dataLast, dataLast].sort()[0];
+    const months = monthRange(start, end);
+    const thisMonth = monthStart(toISODate(new Date()));
+
+    // Entities in the configured order, then any others found in the data.
+    const configured = key === 'Card' ? cardNames() : holderNames();
+    const present = [...new Set(rows.map(r => r[key] || ''))];
+    const names = [...configured.filter(n => present.includes(n)), ...present.filter(n => !configured.includes(n)).sort()];
+    const colorOf = key === 'Card' ? cardColor : holderColor;
+
+    const stats = new Map(); // name -> { first, byMonth: Map(month -> {count, purchases, n}) }
+    rows.forEach(r => {
+        const name = r[key] || '';
+        const st = stats.get(name) || { first: r.Month, byMonth: new Map() };
+        if (r.Month < st.first) st.first = r.Month;
+        const m = st.byMonth.get(r.Month) || { count: 0, purchases: 0, n: 0 };
+        m.count++;
+        if (r.Category !== PAYMENTS && r.Category !== EXCLUDE) {
+            m.purchases += r.Amount;
+            m.n++;
+        }
+        st.byMonth.set(r.Month, m);
+        stats.set(name, st);
+    });
+
+    let max = 0;
+    names.forEach(n => months.forEach(m => { max = Math.max(max, stats.get(n).byMonth.get(m)?.purchases || 0); }));
+
+    const gaps = [];
+    let lowCount = 0;
+    const cells = names.map(name => {
+        const st = stats.get(name);
+        const full = [...st.byMonth.entries()].filter(([m]) => m !== thisMonth).map(([, v]) => v.purchases).sort((a, b) => a - b);
+        const usual = full.length >= 4 ? median(full) : 0;
+        const label = escapeHtml(name || '(blank)');
+        const row = months.map(month => {
+            const m = st.byMonth.get(month);
+            const title = `${name || '(blank)'} · ${formatMonth(month)}`;
+            if (month < st.first) {
+                return `<button type="button" class="cov-cell none" role="cell" disabled title="${escapeHtml(title)}: not used yet">·</button>`;
+            }
+            if (!m) {
+                if (month === thisMonth) {
+                    return `<button type="button" class="cov-cell none" role="cell" disabled title="${escapeHtml(title)}: this month isn't over yet">…</button>`;
+                }
+                gaps.push({ name, month });
+                return `<button type="button" class="cov-cell missing" role="cell" data-cov-month="${month}" data-cov-name="${label}" data-cov-missing="1"
+                    title="${escapeHtml(title)}: no transactions. Is this statement imported?">missing</button>`;
+            }
+            const ratio = max ? Math.sqrt(Math.max(0, m.purchases) / max) : 0;
+            const level = Math.round(15 + ratio * 85);
+            const low = usual > 0 && month !== thisMonth && m.purchases < usual * 0.25;
+            if (low) lowCount++;
+            const detail = `${money(m.purchases)} in ${m.n} purchase${m.n === 1 ? '' : 's'}${low ? ` · much lower than usual (${money(usual)})` : ''}`;
+            return `<button type="button" class="cov-cell${level >= 60 ? ' strong' : ''}${low ? ' low' : ''}" role="cell" style="--level:${level}%"
+                data-cov-month="${month}" data-cov-name="${label}" title="${escapeHtml(title)}: ${escapeHtml(detail)}">${escapeHtml(Math.abs(m.purchases) < 1000 ? currencyFmt0.format(m.purchases) : moneyTick(m.purchases))}</button>`;
+        }).join('');
+        return `<div class="cov-label" role="rowheader"><span class="dot" style="--pill:${colorOf(name)}"></span>${label}</div>${row}`;
+    }).join('');
+
+    grid.style.setProperty('--cols', months.length);
+    grid.innerHTML = `<div class="cov-head"></div>${months.map(m => `<div class="cov-head" role="columnheader">${escapeHtml(shortMonth(m))}</div>`).join('')}${cells}`;
+    const scroller = grid.parentElement; // show the latest months first on narrow screens
+    requestAnimationFrame(() => { scroller.scrollLeft = scroller.scrollWidth; });
+
+    const what = key === 'Card' ? 'card' : 'card holder';
+    if (gaps.length) {
+        const byName = new Map();
+        gaps.forEach(g => byName.set(g.name, [...(byName.get(g.name) || []), formatMonth(g.month)]));
+        note.className = 'coverage-summary gaps';
+        note.innerHTML = `⚠ ${gaps.length} missing month${gaps.length === 1 ? '' : 's'}: <span class="gap-list">${[...byName.entries()]
+            .map(([n, ms]) => `<strong>${escapeHtml(n || '(blank)')}</strong> ${escapeHtml(ms.join(', '))}`).join(' · ')}</span>`;
+    } else {
+        note.className = 'coverage-summary ok';
+        note.textContent = `✓ No gaps: every ${what} has transactions in every month since it was first used.`;
+    }
+    if (lowCount) note.insertAdjacentHTML('beforeend', ` <span class="gap-list">· ${lowCount} unusually low month${lowCount === 1 ? '' : 's'} (outlined).</span>`);
+}
+
+function onCoverageClick(e) {
+    const cell = e.target.closest('.cov-cell[data-cov-month]');
+    if (!cell) return;
+    const month = cell.dataset.covMonth;
+    const name = cell.dataset.covName;
+    if (cell.dataset.covMissing) {
+        toast(`No transactions for ${name} in ${formatMonth(month)}. Import that statement here.`, 'info');
+        activateTab('data-tab');
+        return;
+    }
+    $id('updateMonth').value = month.slice(0, 7);
+    $id('updateBankDropDown').value = coverageKey === 'Card' ? name : 'all';
+    $id('updateUserDropDown').value = coverageKey === 'Card Holder' ? name : 'all';
+    $id('updateCategoryDropDown').value = 'all';
+    $id('updateStatus').value = 'all';
+    $id('updateSearch').value = '';
+    retrieveTransactions();
+    activateTab('edit-tab');
 }
 
 let editingIndex = -1;
@@ -1987,6 +2190,15 @@ async function init() {
         if (!$id('formatModal').hidden) closeFormatEditor();
         if (!$id('unsavedModal').hidden) answerUnsaved('cancel');
     });
+
+    // Totals tiles and coverage heatmap
+    $id('cardTotals').addEventListener('click', onTotalsClick);
+    $id('holderTotals').addEventListener('click', onTotalsClick);
+    $id('coverageGrid').addEventListener('click', onCoverageClick);
+    document.querySelectorAll('[data-coverage]').forEach(btn => btn.addEventListener('click', () => {
+        coverageKey = btn.dataset.coverage;
+        renderCoverage();
+    }));
 
     // Refresh
     $id('refreshButton').addEventListener('click', refreshApp);

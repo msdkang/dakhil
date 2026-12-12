@@ -2,7 +2,7 @@
  * It only caches the app's own files. It never sees statement data, which
  * is read from local files in the page and stored in IndexedDB / a local file.
  * Bump CACHE when releasing so users get the new files. */
-const CACHE = 'dakhil-v1.2.0';
+const CACHE = 'dakhil-v1.3.0';
 const ASSETS = [
     './',
     './index.html',
