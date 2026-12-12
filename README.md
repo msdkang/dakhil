@@ -4,7 +4,7 @@ A private, serverless app for tracking personal spending. Import credit card and
 
 **Your statements never leave your device.** There is no backend. The app is a set of static files, and everything you import is stored in your own browser or in a file you choose.
 
-Version: **1.1.0**
+Version: **1.2.0** (shown next to the app name in the header)
 
 ## Where your data is stored
 
@@ -14,12 +14,13 @@ You pick the location in **Settings → Where your data is stored**.
 |---|---|---|
 | Browser storage (default) | IndexedDB in this browser profile on this device | All modern browsers, including iPhone and Android |
 | Database file | A `.json` file you choose, for example in Documents or a synced folder. Changes are written straight into the file | Chrome and Edge on desktop (File System Access API) |
-| Database file on a phone | Open a `.json` database file from Files, iCloud Drive, Google Drive or Downloads. The app works on a copy in the browser, and **Save to file** sends the updated file to the share sheet (Save to Files, Drive…) or downloads it | Phones, Safari, Firefox (any browser without the File System Access API) |
+| Database file on a phone | Open a `.json` database file from Files, iCloud Drive, Google Drive or Downloads. It is loaded into the local database on the phone, and **Save** overwrites that database (no new files). **Export a copy** sends a file to the share sheet (Save to Files, Drive…) or downloads it, only when you ask | Phones, Safari, Firefox (any browser without the File System Access API) |
 | Backup / restore | A `.json` file you download and later restore | All browsers |
 
 Notes:
 - Browser storage can be cleared by the browser when space runs low. Use **Ask the browser to keep data** in Settings, and download a backup from time to time.
-- Phones can't write back to a file they opened, so after a change the app shows a reminder until you tap **Save to file**.
+- **Save** always overwrites the one database: the local database, or the database file on desktop Chrome and Edge. It never creates a new file.
+- **Refresh** (the circular arrow in the header) checks for a new version of the app and reloads your saved data. If you have unsaved changes, it asks whether to save them first. This is useful when the app is installed on a phone's home screen, where there is no browser reload button.
 - With a database file, the browser asks for permission again after a restart. Click **Reconnect** in the banner when it appears.
 - When autosave is on, changes are saved about a second after you make them.
 - Data from older versions, which was kept in `localStorage`, is moved to the new storage the first time the app opens.

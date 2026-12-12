@@ -37,7 +37,7 @@
         <div class="brand">
             <img src="img/logo light.png" alt="DKHL logo">
             <div>
-                <div class="brand-name">Dakhil's Wallet</div>
+                <div class="brand-name">Dakhil's Wallet <span class="app-version" id="headerVersion"></span></div>
                 <div class="brand-sub">Household spending</div>
             </div>
         </div>
@@ -66,6 +66,9 @@
         </nav>
         <div class="header-actions">
             <span id="saveStatus" class="save-status"></span>
+            <button id="refreshButton" class="theme-toggle" type="button" aria-label="Refresh: get app updates and reload your saved data" title="Refresh (get updates)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 0 1 7.4 5H17v2h6V5h-2v2.4A10 10 0 1 0 22 12h-2a8 8 0 1 1-8-8z"/></svg>
+            </button>
             <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch between light and dark theme" title="Light / dark theme">
                 <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.3 22a10 10 0 0 1-2.6-19.7 1 1 0 0 1 1.2 1.3A7.5 7.5 0 0 0 20.4 13a1 1 0 0 1 1.3 1.2A10 10 0 0 1 12.3 22z"/></svg>
                 <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zM11 1h2v3h-2zm0 19h2v3h-2zM3.5 4.9l1.4-1.4 2.1 2.1-1.4 1.4zm13.1 13.1 1.4-1.4 2.1 2.1-1.4 1.4zM1 11h3v2H1zm19 0h3v2h-3zM3.5 19.1l2.1-2.1 1.4 1.4-2.1 2.1zM16.6 6l2.1-2.1 1.4 1.4-2.1 2.1z"/></svg>
@@ -75,15 +78,6 @@
     </header>
 
     <main class="main-body">
-        <div id="fileCopyBanner" class="card storage-banner" hidden>
-            <div>
-                <strong><span id="fileCopyBannerFile"></span> is out of date.</strong>
-                Your latest changes are saved in this browser only.
-            </div>
-            <div class="page-actions">
-                <button id="fileCopyBannerSave" class="btn btn-primary">Save to file</button>
-            </div>
-        </div>
         <div id="storageBanner" class="card storage-banner" hidden>
             <div>
                 <strong>Your data is in <span id="storageBannerFile"></span>.</strong>
@@ -511,9 +505,10 @@
                         <h3>A file you choose</h3>
                         <p class="muted" id="fsSupportedNote">Keep the database as a .json file in a folder you pick (for
                             example Documents or a synced folder). Changes are saved straight into the file.</p>
-                        <p class="muted" id="fsCopyNote" hidden>Open a .json database file from your phone, iCloud Drive,
-                            Google Drive or Downloads. You work on a copy in this browser; tap <strong>Save to file</strong>
-                            to store the updated file back where you keep it.</p>
+                        <p class="muted" id="fsCopyNote" hidden>On a phone the database is kept on the phone, inside
+                            this browser. <strong>Save</strong> overwrites it, so no new files are created. Use
+                            <strong>Open database file</strong> to load a .json database (it replaces the one on the phone)
+                            and <strong>Export a copy</strong> to back it up or move it to another device.</p>
                         <div class="page-actions">
                             <button id="storageCreateFile" class="btn btn-secondary btn-sm">Create database file…</button>
                             <button id="storageOpenFile" class="btn btn-secondary btn-sm">Open database file…</button>
@@ -521,7 +516,7 @@
                                 Open database file…
                                 <input type="file" id="storageOpenCopyInput">
                             </label>
-                            <button id="storageSaveCopy" class="btn btn-primary btn-sm" hidden>Save to file</button>
+                            <button id="storageSaveCopy" class="btn btn-secondary btn-sm" hidden>Export a copy…</button>
                             <button id="storageReconnectBtn" class="btn btn-primary btn-sm" hidden>Reconnect</button>
                         </div>
                         <p id="fileCopyStatus" class="muted small" hidden></p>
@@ -705,6 +700,24 @@
     </div>
 
     <!-- Edit modal -->
+    <div id="unsavedModal" class="modal" hidden>
+        <div class="modal-backdrop" data-unsaved="cancel"></div>
+        <div class="modal-dialog modal-narrow" role="dialog" aria-modal="true" aria-labelledby="unsavedTitle">
+            <div class="modal-head">
+                <h2 id="unsavedTitle">Save your changes?</h2>
+                <button type="button" class="icon-btn" data-unsaved="cancel" aria-label="Close">✕</button>
+            </div>
+            <div class="modal-body">
+                <p>You have changes that are not saved yet. Refreshing reloads the app and your saved data.</p>
+            </div>
+            <div class="modal-foot">
+                <button type="button" class="btn btn-secondary" data-unsaved="cancel">Cancel</button>
+                <button type="button" class="btn btn-danger-ghost" data-unsaved="discard">Don't save</button>
+                <button type="button" class="btn btn-primary" data-unsaved="save">Save and refresh</button>
+            </div>
+        </div>
+    </div>
+
     <div id="editModal" class="modal" hidden>
         <div class="modal-backdrop" data-close-modal></div>
         <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="editTitle">
